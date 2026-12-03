@@ -118,7 +118,17 @@ $DSH_HOME/kb/
 
 ## 配置
 
-见 `cordis.patch.yml`，全部有默认值，装了 `Config` schema 后也可以在 **设置 → 插件** 里改。常用项：
+全部键都有默认值，写在 profile 的 `cordis.patch.yml` 里这一行的 `config:` 下（也可以用 `~/.dsh/profiles/<profile>/cordis.patch.yml`
+直接改）。改完 `remove_bundle` → `install_bundle` 或重启生效。
+
+两点需要说清楚，免得找错地方：
+
+- **DSH 的「设置 → 插件」是只读清单**，不提供表单。它的 `Config` 声明只用于激活时校验这一行的
+  `config`，不会自动长出一个设置页。
+- 面板里唯一能改的键是「摘要模型」（标题栏下拉框），它写入的就是 `summaryProvider` / `summaryModel`；
+  其余键需要在 YAML 里改。
+
+常用项：
 
 | 键 | 作用 |
 |---|---|
