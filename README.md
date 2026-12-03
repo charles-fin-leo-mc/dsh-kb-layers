@@ -195,6 +195,10 @@ $DSH_HOME/kb/
 npm test                                            # 一次跑下面 8 个离线用例
 ```
 
+这 8 个用例都在系统临时目录（`os.tmpdir()`）里新建知识库，跑完自动删除：**不读 `$DSH_HOME/kb`，
+不依赖任何真实文档**，夹具是仓库里写死的合成样本（《运维手册》《参数规范》这类软件/运维语境的小文档，
+字面量就在 `test/*.mjs` 里）。所以任何人在任何机器上跑，结果只取决于代码。
+
 ```bash
 node test/selftest.mjs                              # 存储 / 切片 / 检索 / 锚点 / 章节单元规划 / 默认挂载
 node test/tooltest.mjs                              # 四个工具的返回形状（section_id、含图提示、max_per_doc、懒摘要）
@@ -206,11 +210,11 @@ node test/clientguard.mjs                           # 客户端面板在缺 loca
 node test/wikitest.mjs                              # 章节单元规划与断点续跑的边界
 ```
 
-两个需要额外环境、不进 `npm test` 的：
+两个需要额外环境、不进 `npm test` 的（**这两个会接触你自己的东西**）：
 
 ```bash
-node test/extracttest.mjs <file.pdf> <file.docx> <x.doc>   # 真实文档抽取，需要 Python 依赖
-node test/ssetest.mjs <kbId> <docId> <http://127.0.0.1:PORT/kb>  # SSE 进度流，需要 DSH 正在运行
+node test/extracttest.mjs <file.pdf> <file.docx> <x.doc>   # 读你指定的文件，只写临时目录
+node test/ssetest.mjs <kbId> <docId> <http://127.0.0.1:PORT/kb>  # 连你正在跑的 DSH，会重建指定的库/文档
 ```
 
 `test/docfix.py` 用来生成一个标题/表格/页脚字段齐全的 `.docx`；本机装了 Word 的话，
