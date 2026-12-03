@@ -10,6 +10,7 @@ import { isAbsolute, join } from 'node:path'
 import z from '@deepseek-ai/schemastery'
 import { createEngine } from './lib/engine.js'
 import { createHub } from './lib/events.js'
+import { PLUGIN_ID } from './lib/identity.js'
 import { createPipeline } from './lib/pipeline.js'
 import { registerPrompt } from './lib/prompt.js'
 import { createPythonBridge } from './lib/python.js'
@@ -18,7 +19,7 @@ import { createStore } from './lib/store.js'
 import { registerTools } from './lib/tools.js'
 import { createWiki } from './lib/wiki.js'
 
-export const name = 'dsh-kb-layers'
+export const name = PLUGIN_ID
 
 /**
  * Declaring Config does two things: the row's YAML is validated against these
