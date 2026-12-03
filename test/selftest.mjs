@@ -45,7 +45,7 @@ const SAMPLE = `<!-- page:1 -->
 - 容量限额：保证集群稳定运行所允许的最大负载。
 `
 
-const root = await mkdtemp(join(tmpdir(), 'dsh-kb-test-'))
+const root = await mkdtemp(join(tmpdir(), 'dsh-kb-layers-test-'))
 console.log(`temp root: ${root}`)
 
 try {

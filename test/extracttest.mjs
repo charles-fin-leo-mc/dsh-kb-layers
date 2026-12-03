@@ -17,7 +17,7 @@ if (files.length === 0) {
   process.exit()
 }
 
-const root = await mkdtemp(join(tmpdir(), 'dsh-kb-extract-'))
+const root = await mkdtemp(join(tmpdir(), 'dsh-kb-layers-extract-'))
 const python = createPythonBridge({ runtimeDir: join(root, 'runtime') })
 const status = await python.status()
 console.log('python:', JSON.stringify(status))

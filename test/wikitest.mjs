@@ -28,7 +28,7 @@ function check(name, pass, detail = '') {
   }
 }
 
-const root = join(tmpdir(), `dsh-kb-wiki-${Math.random().toString(16).slice(2, 8)}`)
+const root = join(tmpdir(), `dsh-kb-layers-wiki-${Math.random().toString(16).slice(2, 8)}`)
 const kbId = 'kb-0011223344'
 const docId = 'doc-0011223344'
 

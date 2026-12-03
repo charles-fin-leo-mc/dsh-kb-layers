@@ -13,7 +13,7 @@
 | 方式 | spec | 说明 |
 |---|---|---|
 | npm | `dsh-kb-layers` | 大陆网络更稳，插件页能查新版、一键升级 |
-| GitHub | `github:charles-fin-leo-mc/dsh-kb` | 直连 GitHub，装的是仓库当前状态 |
+| GitHub | `github:charles-fin-leo-mc/dsh-kb-layers` | 直连 GitHub，装的是仓库当前状态 |
 | 本地包 | `npm pack` 出的 `.tgz`，或仓库绝对路径 | 自己改代码时用 |
 
 装完重启 DSH；改过 `client.js` 还要刷新浏览器页面。

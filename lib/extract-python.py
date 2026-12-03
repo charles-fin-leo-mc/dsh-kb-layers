@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Document extraction for dsh-kb.
+"""Document extraction for dsh-kb-layers.
 
 Invoked as a child process so a pathological PDF cannot stall the Harness event
 loop. Writes the extracted Markdown to ``out`` and prints one JSON object of

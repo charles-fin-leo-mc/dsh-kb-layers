@@ -1,10 +1,10 @@
-# dsh-kb — 本 bundle 插入的插件行。
+# dsh-kb-layers — 本 bundle 插入的插件行。
 #
 # id 同时是 Settings / Plugin Manager 里这一行的操作标识；改 id 会让已保存的
 # config 失去归属，所以它一旦写入 profile 就不要再动。
 - insert:
-    - id: dsh-kb
-      name: dsh-kb
+    - id: dsh-kb-layers
+      name: dsh-kb-layers
       config:
         # 知识库根目录。留空用 $DSH_HOME/kb（Windows 上通常是
         # C:\Users\<你>\.dsh\kb）。写绝对路径则固定到别处。

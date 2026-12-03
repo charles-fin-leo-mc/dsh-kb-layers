@@ -14,7 +14,7 @@
  */
 
 window.__ModuleLoader__.load({
-  id: 'dsh-kb',
+  id: 'dsh-kb-layers',
   factory(require) {
     const React = require('react')
     const h = React.createElement
@@ -2002,13 +2002,13 @@ window.__ModuleLoader__.load({
           ctx.effect(() => {
             if (typeof document === 'undefined') return () => {}
             const style = document.createElement('style')
-            style.setAttribute('data-dsh-kb', 'styles')
+            style.setAttribute('data-dsh-kb-layers', 'styles')
             style.textContent = CSS
             document.head.appendChild(style)
             return () => {
               style.remove()
             }
-          }, 'dsh-kb:styles')
+          }, 'dsh-kb-layers:styles')
           // Anything that escapes React still reaches the Host's report file.
           ctx.effect(() => {
             if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return () => {}
@@ -2020,7 +2020,7 @@ window.__ModuleLoader__.load({
               window.removeEventListener('error', onError)
               window.removeEventListener('unhandledrejection', onRejection)
             }
-          }, 'dsh-kb:error-reporting')
+          }, 'dsh-kb-layers:error-reporting')
         }
         try {
           ctx.slots.inject('sidebar.panellist', () =>

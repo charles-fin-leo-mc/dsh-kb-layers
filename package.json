@@ -69,10 +69,10 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/charles-fin-leo-mc/dsh-kb.git"
+    "url": "git+https://github.com/charles-fin-leo-mc/dsh-kb-layers.git"
   },
-  "homepage": "https://github.com/charles-fin-leo-mc/dsh-kb#readme",
+  "homepage": "https://github.com/charles-fin-leo-mc/dsh-kb-layers#readme",
   "bugs": {
-    "url": "https://github.com/charles-fin-leo-mc/dsh-kb/issues"
+    "url": "https://github.com/charles-fin-leo-mc/dsh-kb-layers/issues"
   }
 }

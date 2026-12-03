@@ -1,5 +1,5 @@
 /**
- * dsh-kb — local three-layer knowledge bases for DeepSeek Harness.
+ * dsh-kb-layers — local three-layer knowledge bases for DeepSeek Harness.
  *
  * Host half: storage, extraction, indexing, the four agent tools, the prompt
  * wiring, and the HTTP routes the Web half reads. Client half lives in
@@ -18,7 +18,7 @@ import { createStore } from './lib/store.js'
 import { registerTools } from './lib/tools.js'
 import { createWiki } from './lib/wiki.js'
 
-export const name = 'dsh-kb'
+export const name = 'dsh-kb-layers'
 
 /**
  * Declaring Config does two things: the row's YAML is validated against these
@@ -95,7 +95,7 @@ export function apply(ctx, config = {}) {
       const kbs = await store.listKbs()
       await pipeline.recover(kbs.map((kb) => kb.id))
     })
-    .catch((error) => logger?.warn?.(`dsh-kb: 初始化失败：${String(error?.message ?? error)}`))
+    .catch((error) => logger?.warn?.(`dsh-kb-layers: 初始化失败：${String(error?.message ?? error)}`))
 
   const routes = createRoutes({ store, engine, wiki, hub, pipeline, python, config, logger })
 
@@ -111,7 +111,7 @@ export function apply(ctx, config = {}) {
     const target = host !== undefined && typeof host?.effect === 'function' ? host : ctx
     const server = target.webServer ?? target.get?.('webServer')
     if (server === undefined) {
-      logger?.warn?.('dsh-kb: 没有 webServer，管理页面的数据接口无法挂载')
+      logger?.warn?.('dsh-kb-layers: 没有 webServer，管理页面的数据接口无法挂载')
       return
     }
     try {
@@ -121,7 +121,7 @@ export function apply(ctx, config = {}) {
           path: ROUTE_PREFIX,
           handler: (req, res) => {
             Promise.resolve(routes(req, res)).catch((error) => {
-              logger?.warn?.(`dsh-kb: 路由异常：${String(error?.message ?? error)}`)
+              logger?.warn?.(`dsh-kb-layers: 路由异常：${String(error?.message ?? error)}`)
               try {
                 res.writeHead(500, { 'content-type': 'application/json; charset=utf-8' })
                 res.end(JSON.stringify({ ok: false, error: 'internal error' }))
@@ -132,9 +132,9 @@ export function apply(ctx, config = {}) {
           },
         }),
       )
-      logger?.info?.('dsh-kb: 知识库接口挂载在 %s（根目录 %s）', ROUTE_PREFIX, root)
+      logger?.info?.('dsh-kb-layers: 知识库接口挂载在 %s（根目录 %s）', ROUTE_PREFIX, root)
     } catch (error) {
-      logger?.warn?.(`dsh-kb: 路由挂载失败：${String(error?.message ?? error)}`)
+      logger?.warn?.(`dsh-kb-layers: 路由挂载失败：${String(error?.message ?? error)}`)
     }
   }
 
@@ -144,7 +144,7 @@ export function apply(ctx, config = {}) {
       ctx.inject(['webServer'], (host) => installRoute(host))
       deferred = true
     } catch (error) {
-      logger?.warn?.(`dsh-kb: webServer 注入不可用：${String(error?.message ?? error)}`)
+      logger?.warn?.(`dsh-kb-layers: webServer 注入不可用：${String(error?.message ?? error)}`)
     }
   }
   if (!deferred && ctx.get('webServer') !== undefined) installRoute(ctx)
@@ -157,7 +157,7 @@ export function apply(ctx, config = {}) {
         tools.dispose()
         prompt.dispose()
       },
-      'dsh-kb:teardown',
+      'dsh-kb-layers:teardown',
     )
   }
 }

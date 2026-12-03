@@ -28,7 +28,7 @@ function check(name, pass, detail = '') {
   }
 }
 
-const root = join(tmpdir(), `dsh-kb-pipe-${Math.random().toString(16).slice(2, 8)}`)
+const root = join(tmpdir(), `dsh-kb-layers-pipe-${Math.random().toString(16).slice(2, 8)}`)
 const TEXT = '第一章 总则\n超时重试计算采用指数退避策略。\n'
 
 try {

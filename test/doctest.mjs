@@ -65,7 +65,7 @@ const HTML = `<!DOCTYPE html>
 // A .docx renamed to .doc must be routed to the OOXML reader, not the OLE one.
 const RENAMED = Buffer.from('PK\u0003\u0004 definitely not a real zip', 'latin1')
 
-const root = await mkdtemp(join(tmpdir(), 'dsh-kb-doc-'))
+const root = await mkdtemp(join(tmpdir(), 'dsh-kb-layers-doc-'))
 const python = createPythonBridge({ runtimeDir: join(root, 'runtime') })
 const status = await python.status()
 console.log('python:', JSON.stringify(status))

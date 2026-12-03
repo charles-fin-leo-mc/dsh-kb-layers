@@ -33,7 +33,7 @@ function check(name, pass, detail = '') {
   }
 }
 
-const root = join(tmpdir(), `dsh-kb-route-${Math.random().toString(16).slice(2, 8)}`)
+const root = join(tmpdir(), `dsh-kb-layers-route-${Math.random().toString(16).slice(2, 8)}`)
 const DOC = 'doc-0011223344'
 const PENDING = 'doc-aabbccdd11'
 
