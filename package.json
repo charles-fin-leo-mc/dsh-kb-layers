@@ -1,6 +1,6 @@
 {
   "name": "dsh-kb-layers",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "本地四层知识库插件：原文层 + 锚点文本 + FTS5 检索索引 + 章节知识树，上传即建库，会话级挂载，检索不够就翻原文。",
   "type": "module",
   "main": "index.js",

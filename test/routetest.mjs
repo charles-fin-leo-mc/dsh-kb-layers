@@ -15,6 +15,7 @@
  * Runs against a temporary library; no Harness services are involved.
  */
 import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
@@ -134,6 +135,9 @@ try {
   const hub = { broadcast() {}, attach() {}, closeAll() {} }
   const rendered = []
   const python = {
+    async status() {
+      return { available: true, timeoutSec: 60 }
+    },
     async run(kind, src, out, extra) {
       rendered.push({ kind, extra })
       // A one-pixel PNG is enough: the route reads the cache file back.
@@ -173,6 +177,15 @@ const ctx = {
     logger: console,
     ctx,
   })
+
+  // ---- /kb/health: version must come from the manifest, not a literal ----
+  const healthRes = await call(handler, 'GET', '/kb/health')
+  const pkgVersion = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version
+  check(
+    '/kb/health reports the installed version, not a hard-coded one',
+    healthRes.status === 200 && healthRes.json?.version === pkgVersion,
+    JSON.stringify({ reported: healthRes.json?.version, package: pkgVersion }),
+  )
 
   // ---- /kb/wiki: map only ----
   const wikiRes = await call(handler, 'GET', `/kb/wiki?kbId=${kb}`)
