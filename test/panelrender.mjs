@@ -471,6 +471,21 @@ check(
 )
 check('the form reports the save', textOf(tree).includes('已保存'), textOf(tree).slice(0, 120))
 
+const settingsBackButton = byTag(tree, 'button').find((node) => textOf(node) === '返回上一级')
+check('the header button turns into a back control while settings are open', settingsBackButton !== undefined)
+tree = await click(settingsBackButton)
+tree = await settle()
+check('back returns to the tab the user left', byClass(tree, 'kb-tabs').length === 1)
+
+// The same form is also mounted on the bundle's own configuration page, which
+// is where the Plugin Manager looks for a plugin's settings.
+const bundleEntry = registrations.find((entry) => entry.slot === 'plugins.bundle.config')
+check(
+  'the settings form is registered on the bundle config slot',
+  bundleEntry !== undefined && bundleEntry.opts.key === 'dsh-kb-layers',
+  JSON.stringify(bundleEntry?.opts),
+)
+
 console.log(failures === 0 ? '\nall panel checks passed' : `\n${failures} panel check(s) failed`)
 process.exitCode = failures === 0 ? 0 : 1
 

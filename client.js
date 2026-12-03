@@ -22,6 +22,7 @@ window.__ModuleLoader__.load({
 
     const API = '/kb'
     const PANEL_ID = 'kb'
+    const PLUGIN_ID = 'dsh-kb-layers'
 
     // ------------------------------------------------------------- locale ----
 
@@ -122,6 +123,7 @@ window.__ModuleLoader__.load({
         settingsSave: '保存',
         settingsSaving: '保存中…',
         settingsBack: '返回',
+        settingsExit: '返回上一级',
         settingsSaved: '已保存，插件正在重载；刷新页面后可看到新值',
         settingsNoChange: '没有改动',
         settingsUnavailable: '当前 profile 不允许写配置（没有 configEditor），请直接编辑 cordis.patch.yml',
@@ -249,6 +251,7 @@ window.__ModuleLoader__.load({
         settingsSave: 'Save',
         settingsSaving: 'Saving…',
         settingsBack: 'Back',
+        settingsExit: 'Back to the panel',
         settingsSaved: 'Saved. The plugin is reloading; refresh the page to see the new values',
         settingsNoChange: 'Nothing changed',
         settingsUnavailable: 'This profile does not allow config writes (no configEditor); edit cordis.patch.yml instead',
@@ -716,7 +719,7 @@ window.__ModuleLoader__.load({
      * fields exist and what their bounds are (`GET /kb/config`); this component
      * only draws what it receives and posts back the changed keys.
      */
-    function KbSettings({ onClose, onSaved }) {
+    function KbSettings({ onBack, onSaved, compact }) {
       useLocaleTick()
       const t = text()
       const [data, setData] = useState(null)
@@ -837,7 +840,7 @@ window.__ModuleLoader__.load({
           { className: 'kb-note kb-error' },
           `${t.loadFailed}：${failure}`,
           h('br'),
-          h('button', { className: 'kb-btn', type: 'button', style: { marginTop: 10 }, onClick: onClose }, t.settingsBack),
+          onBack === undefined ? null : h('button', { className: 'kb-btn', type: 'button', style: { marginTop: 10 }, onClick: onBack }, t.settingsBack),
         )
       }
 
@@ -848,7 +851,7 @@ window.__ModuleLoader__.load({
         h(
           'div',
           null,
-          h('div', { className: 'kb-form-head' }, h('b', null, t.settingsTitle), h('span', { className: 'kb-form-note' }, t.settingsIntro)),
+          h('div', { className: 'kb-form-head' }, compact === true ? null : h('b', null, t.settingsTitle), h('span', { className: 'kb-form-note' }, t.settingsIntro)),
           h('div', { className: 'kb-form-note' }, `${t.settingsRoot}：${data.root}`),
           h('div', { className: 'kb-warnline' }, t.settingsRestart),
           data.writable === false ? h('div', { className: 'kb-form-note kb-error', style: { marginTop: 6 } }, t.settingsUnavailable) : null,
@@ -876,7 +879,7 @@ window.__ModuleLoader__.load({
             },
             busy ? t.settingsSaving : t.settingsSave,
           ),
-          h('button', { className: 'kb-btn', type: 'button', onClick: onClose }, t.settingsBack),
+          onBack === undefined ? null : h('button', { className: 'kb-btn', type: 'button', onClick: onBack }, t.settingsBack),
           savedNote !== '' ? h('span', { className: 'kb-form-note' }, savedNote) : null,
           failure !== '' ? h('span', { className: 'kb-form-note kb-error' }, failure) : null,
         ),
@@ -1412,7 +1415,7 @@ window.__ModuleLoader__.load({
       const body = (() => {
         if (settingsOpen) {
           return h(KbSettings, {
-            onClose: () => setSettingsOpen(false),
+            onBack: () => setSettingsOpen(false),
             onSaved: () => {
               loadHealth()
               loadList()
@@ -1878,7 +1881,7 @@ window.__ModuleLoader__.load({
                 'data-active': settingsOpen ? 'true' : 'false',
                 onClick: () => setSettingsOpen((open) => !open),
               },
-              t.settings,
+              settingsOpen ? t.settingsExit : t.settings,
             ),
           ),
         ),
@@ -2307,6 +2310,12 @@ window.__ModuleLoader__.load({
           ),
         )
         ctx.slots.inject('main', () => ctx.slots.register({ name: 'main', key: PANEL_ID }, KbPanelBoundary))
+        // The bundle's own configuration page, keyed by the package name, so the
+        // settings also live where every other plugin's settings live: the
+        // bundle's page in the Plugin Manager.
+        ctx.slots.inject('plugins.bundle.config', () =>
+          ctx.slots.register({ name: 'plugins.bundle.config', key: PLUGIN_ID }, () => h(KbSettings, { compact: true })),
+        )
         ctx.slots.inject('conversation.input.left', () =>
           ctx.slots.register({ name: 'conversation.input.left', id: 'kb-mount', order: 40 }, KbComposerButton),
         )
