@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Knowledge base",
+    "description": "Local four-layer knowledge bases: drop files in, the plugin extracts anchored text, builds a full-text index and a chapter knowledge tree. Mount a base to one conversation and the agent gains overview, search, read-source and inspect-raw tools; nothing is mounted, nothing is visible.",
+    "detail": "docs/DETAIL.md"
+  }
+}

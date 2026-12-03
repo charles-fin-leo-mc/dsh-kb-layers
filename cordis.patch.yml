@@ -1,0 +1,63 @@
+# dsh-kb — 本 bundle 插入的插件行。
+#
+# id 同时是 Settings / Plugin Manager 里这一行的操作标识；改 id 会让已保存的
+# config 失去归属，所以它一旦写入 profile 就不要再动。
+- insert:
+    - id: dsh-kb
+      name: dsh-kb
+      config:
+        # 知识库根目录。留空用 $DSH_HOME/kb（Windows 上通常是
+        # C:\Users\<你>\.dsh\kb）。写绝对路径则固定到别处。
+        root: ''
+        # 生成摘要用的模型。**默认留空 = 跟随默认模型**；想把它钉死成某个
+        # 固定模型，就在这里填 provider / model id，或直接在管理页标题栏的
+        # 下拉框里选（改的是这份配置本身）。钉死后不跟随聊天模型切换：聊天
+        # 换到欠费或格式不兼容的 provider 时，后台摘要不该跟着一起挂。
+        summaryProvider: ''
+        summaryModel: ''
+        # 关掉后不再调用模型生成摘要，只保留原文层与检索层。
+        summaryEnabled: true
+        # 每个章节单元最多喂给模型的原文长度（字符）。0 = 按模型上下文自动
+        # 取值（约为上下文窗口的 1/10，上限 20 万字符）。一章超了会被按页拆开。
+        summaryInputChars: 0
+        # 一张章节卡的目标原文长度，默认 24000 字符。这是"细节 vs 调用次数"
+        # 的旋钮：24000 约等于 10:1 压缩，卡片能留住列位、参数、限值；调大
+        # 到 10 万会让一章只出一张两三千字的卡，细节被压掉。0 = 跟随
+        # summaryInputChars。
+        summarySectionChars: 24000
+        # 单张章节卡输出 token 上限。0 = 按模型声明的输出上限自动取值
+        # （上限 32768，被截断时自动翻倍重试到模型上限）。推理型模型会先
+        # 花掉一部分预算，别手动设太小。
+        summaryMaxTokens: 0
+        # 最多生成多少张章节卡。章节来自 PDF 书签/Markdown 标题，一章一张卡，
+        # 落盘可续跑。这只是"调用次数"的软上限：超出时会合并相邻小章，但
+        # 绝不会把一章撑过 summaryInputChars。
+        summaryMaxSegments: 40
+        # 章节摘要并发数。3 左右兼顾速度与限流；被服务商限流就调到 1-2。
+        summaryConcurrency: 3
+        # 摘要模型的思考强度。留空 = 自动取该模型声明的最低档（整理要点不需要
+        # 深度推理，高档位会让每张卡多等十几秒）；填 default = 不指定，跟随服务商
+        # 默认；也可以填具体档位名（如 low / minimal）。
+        summaryReasoningEffort: ''
+        # 单次上传超过多少篇时延后生成摘要：解析与索引照跑，文档立刻可检索；
+        # 摘要等 Agent 首次精读（kb_read_source）或面板点「生成摘要」时再触发。
+        # 批量导入一整套文档时别再为一个没人问的库烧掉几十张章节卡。0 = 从不延后。
+        summaryLazyThreshold: 50
+        # 新会话默认挂载的知识库 id 列表（如 ["kb-0123456789"]）。留空 = 新会话不挂载。
+        # 在会话里显式「全部卸载」会记录为空列表，不会被默认值重新挂上。
+        defaultMountKbIds: []
+        # 同时最多跑几个构建任务。1-2 比较稳妥，别拖慢聊天。
+        buildConcurrency: 1
+        # 切片目标长度（字符）与块间重叠。
+        chunkSize: 900
+        chunkOverlap: 150
+        # 上传体积上限（MB）。
+        maxUploadMb: 200
+        # PDF/Office 解析用的 Python 解释器。留空自动探测 python/python3/py。
+        pythonPath: ''
+        # 单次解析超时（秒）。
+        extractTimeoutSec: 300
+        # 注入"知识库使用规则"的静态提示词段落。
+        guidance: true
+
+

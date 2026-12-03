@@ -1,0 +1,4 @@
+# 统一行尾，避免 Windows 检出后整个仓库显示为已修改
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.png binary

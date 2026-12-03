@@ -1,0 +1,22 @@
+# 依赖：通过 npm / GitHub 安装时 pnpm 会自己装，本机 link 安装才需要手动装
+node_modules/
+
+# Python 字节码与解析脚本的运行期缓存
+__pycache__/
+*.py[cod]
+
+# 本地知识库数据（默认在 $DSH_HOME/kb，配到仓库里时也别提交）
+kb/
+.runtime/
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 日志与临时文件
+*.log
+npm-debug.log*
+*.tmp
