@@ -207,7 +207,7 @@ globalThis.fetch = async (url, init = {}) => {
   const method = String(init?.method ?? 'GET').toUpperCase()
   if (target.includes('/kb/config') && method === 'POST') {
     const sent = JSON.parse(String(init.body ?? '{}'))
-    configPosts.push(sent.patch ?? {})
+    configPosts.push(sent)
     return { ok: true, status: 200, json: async () => ({ ok: true, values: sent.patch ?? {}, saved: sent.patch ?? {}, restart: true }) }
   }
   if (target.includes('/kb/models') && method === 'POST') {
@@ -465,9 +465,16 @@ check('the form has a save button', saveButton !== undefined)
 tree = await click(saveButton)
 tree = await settle()
 check(
-  'saving posts only the changed key',
-  configPosts.length === 1 && Object.keys(configPosts[0]).length === 1 && configPosts[0].chunkSize === '1200',
+  'saving posts only the changed key, with the value it loaded',
+  configPosts.length === 1 &&
+    Object.keys(configPosts[0].patch ?? {}).length === 1 &&
+    configPosts[0].patch?.chunkSize === '1200' &&
+    configPosts[0].expected?.chunkSize === 900,
   JSON.stringify(configPosts),
+)
+check(
+  'the form offers a reload so a draft cannot go stale',
+  byTag(tree, 'button').some((node) => textOf(node) === '重新读取'),
 )
 check('the form reports the save', textOf(tree).includes('已保存'), textOf(tree).slice(0, 120))
 

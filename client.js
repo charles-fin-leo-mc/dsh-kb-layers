@@ -124,6 +124,7 @@ window.__ModuleLoader__.load({
         settingsSaving: '保存中…',
         settingsBack: '返回',
         settingsExit: '返回上一级',
+        settingsReload: '重新读取',
         settingsSaved: '已保存，插件正在重载；刷新页面后可看到新值',
         settingsNoChange: '没有改动',
         settingsUnavailable: '当前 profile 不允许写配置（没有 configEditor），请直接编辑 cordis.patch.yml',
@@ -252,6 +253,7 @@ window.__ModuleLoader__.load({
         settingsSaving: 'Saving…',
         settingsBack: 'Back',
         settingsExit: 'Back to the panel',
+        settingsReload: 'Reload',
         settingsSaved: 'Saved. The plugin is reloading; refresh the page to see the new values',
         settingsNoChange: 'Nothing changed',
         settingsUnavailable: 'This profile does not allow config writes (no configEditor); edit cordis.patch.yml instead',
@@ -728,23 +730,26 @@ window.__ModuleLoader__.load({
       const [busy, setBusy] = useState(false)
       const [savedNote, setSavedNote] = useState('')
 
-      useEffect(() => {
-        let alive = true
-        api('/config')
-          .then((body) => {
-            if (!alive) return
-            setData(body)
-            setDraft({ ...body.values })
-          })
-          .catch((error) => {
-            if (!alive) return
-            setFailure(String(error?.message ?? error))
-            setData({ fields: [], values: {}, writable: false, root: '' })
-          })
-        return () => {
-          alive = false
+      // Reading is deliberately explicit: both surfaces (the bundle's page and
+      // this panel) hold their own draft, so "reload" has to be a user action
+      // rather than something that happens behind a save.
+      const load = useCallback(async () => {
+        try {
+          const body = await api('/config')
+          setData(body)
+          setDraft({ ...body.values })
+          setSavedNote('')
+          return body
+        } catch (error) {
+          setFailure(String(error?.message ?? error))
+          setData({ fields: [], values: {}, writable: false, root: '' })
+          return null
         }
       }, [])
+
+      useEffect(() => {
+        void load()
+      }, [load])
 
       const setField = (key, value) => setDraft((current) => ({ ...current, [key]: value }))
 
@@ -766,16 +771,21 @@ window.__ModuleLoader__.load({
           setFailure(t.settingsNoChange)
           return
         }
+        const expected = {}
+        for (const key of Object.keys(patch)) expected[key] = data.values[key]
         setBusy(true)
         setFailure('')
         try {
-          await postJson('/config', { patch })
+          await postJson('/config', { patch, expected })
           setData((current) => (current === null ? current : { ...current, values: { ...current.values, ...patch } }))
           setDraft((current) => ({ ...current, ...patch }))
           setSavedNote(t.settingsSaved)
           if (typeof onSaved === 'function') onSaved()
         } catch (error) {
           setFailure(String(error?.message ?? error))
+          // A conflict means this draft is behind; re-read so the fields show
+          // what the row actually holds instead of a stale copy.
+          void load()
         } finally {
           setBusy(false)
         }
@@ -879,6 +889,7 @@ window.__ModuleLoader__.load({
             },
             busy ? t.settingsSaving : t.settingsSave,
           ),
+          h('button', { className: 'kb-btn', type: 'button', disabled: busy, onClick: () => void load() }, t.settingsReload),
           onBack === undefined ? null : h('button', { className: 'kb-btn', type: 'button', onClick: onBack }, t.settingsBack),
           savedNote !== '' ? h('span', { className: 'kb-form-note' }, savedNote) : null,
           failure !== '' ? h('span', { className: 'kb-form-note kb-error' }, failure) : null,

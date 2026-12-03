@@ -264,9 +264,20 @@ const ctx = {
   const emptyPatch = await call(handler, 'POST', '/kb/config', { patch: {} })
   check('/kb/config rejects an empty patch', emptyPatch.status === 400, JSON.stringify(emptyPatch.json))
 
-  const saved = await call(handler, 'POST', '/kb/config', { patch: { chunkSize: 1200, guidance: false } })
+  const stale = await call(handler, 'POST', '/kb/config', { patch: { chunkSize: 1200 }, expected: { chunkSize: 300 } })
   check(
-    '/kb/config writes through the config editor',
+    '/kb/config refuses a stale draft instead of overwriting it',
+    stale.status === 409 && Array.isArray(stale.json?.stale) && stale.json.stale.includes('chunkSize'),
+    JSON.stringify(stale.json),
+  )
+  check('/kb/config leaves the row alone after a conflict', configWrites.length === 0, JSON.stringify(configWrites))
+
+  const saved = await call(handler, 'POST', '/kb/config', {
+    patch: { chunkSize: 1200, guidance: false },
+    expected: { chunkSize: 900, guidance: true },
+  })
+  check(
+    '/kb/config writes when the draft still matches the row',
     saved.status === 200 &&
       configWrites.length === 1 &&
       configWrites[0].next.chunkSize === 1200 &&
