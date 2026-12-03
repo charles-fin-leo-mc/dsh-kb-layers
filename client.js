@@ -114,6 +114,36 @@ window.__ModuleLoader__.load({
         clear: '全部卸载',
         searchKb: '搜索库名…',
         hint: '勾选后，本会话的下一轮对话即可使用 kb_overview / kb_search / kb_read_source / kb_inspect_raw。',
+        settings: '设置',
+        settingsTitle: '插件设置',
+        settingsIntro: '改动会写回 profile 的 cordis.patch.yml；保存后插件重载一次。',
+        settingsRestart: '重载会中断正在跑的解析与摘要任务',
+        settingsRoot: '知识库根目录',
+        settingsSave: '保存',
+        settingsSaving: '保存中…',
+        settingsBack: '返回',
+        settingsSaved: '已保存，插件正在重载；刷新页面后可看到新值',
+        settingsNoChange: '没有改动',
+        settingsUnavailable: '当前 profile 不允许写配置（没有 configEditor），请直接编辑 cordis.patch.yml',
+        settingsAuto: '自动',
+        settingsGroups: { summary: '摘要与知识层', build: '构建与切片', upload: '上传与解析', prompt: '提示词' },
+        settingsFields: {
+          summaryEnabled: { label: '用模型生成摘要', hint: '关掉后只保留原文层与检索层，四个工具照常可用' },
+          summarySectionChars: { label: '单张章节卡目标长度', hint: '字符；0 = 跟随输入上限。调小细节更全，调用更多' },
+          summaryInputChars: { label: '单节输入上限', hint: '字符；0 = 按模型上下文自动（约 1/10，上限 20 万）' },
+          summaryMaxTokens: { label: '单卡输出上限', hint: 'token；0 = 按模型声明自动，被截断会翻倍重试' },
+          summaryMaxSegments: { label: '章节卡数量上限', hint: '只为控制调用次数，超了会合并相邻小章' },
+          summaryConcurrency: { label: '摘要并发', hint: '被服务商限流就降到 1-2' },
+          summaryLazyThreshold: { label: '批量延后阈值', hint: '一次导入超过 N 篇时先只建索引；0 = 从不延后' },
+          summaryReasoningEffort: { label: '思考强度', hint: '留空 = 自动取该模型最低档；整理要点不需要深度推理' },
+          buildConcurrency: { label: '构建并发', hint: '同时构建几篇；1-2 比较稳妥' },
+          chunkSize: { label: '切片长度', hint: '字符；检索片段的目标大小' },
+          chunkOverlap: { label: '切片重叠', hint: '字符；相邻片段的重叠，避免切断句子' },
+          maxUploadMb: { label: '单文件上限', hint: 'MB' },
+          extractTimeoutSec: { label: '解析超时', hint: '秒；单个文件解析的最长等待' },
+          pythonPath: { label: 'Python 解释器', hint: '留空自动探测 python / python3 / py' },
+          guidance: { label: '注入使用规则', hint: '往系统提示词里加「先查再答、查不到翻原文」那一段' },
+        },
         health: {
           sqlite: 'FTS5 索引',
           python: '文档解析',
@@ -211,6 +241,36 @@ window.__ModuleLoader__.load({
         clear: 'Unmount all',
         searchKb: 'Search bases…',
         hint: 'Mounted bases become available to the agent on the next turn.',
+        settings: 'Settings',
+        settingsTitle: 'Plugin settings',
+        settingsIntro: 'Changes are written to the profile\'s cordis.patch.yml; saving reloads the plugin once.',
+        settingsRestart: 'The reload interrupts parse and summary jobs that are still running',
+        settingsRoot: 'Knowledge base root',
+        settingsSave: 'Save',
+        settingsSaving: 'Saving…',
+        settingsBack: 'Back',
+        settingsSaved: 'Saved. The plugin is reloading; refresh the page to see the new values',
+        settingsNoChange: 'Nothing changed',
+        settingsUnavailable: 'This profile does not allow config writes (no configEditor); edit cordis.patch.yml instead',
+        settingsAuto: 'auto',
+        settingsGroups: { summary: 'Summaries and cards', build: 'Build and chunks', upload: 'Upload and parsing', prompt: 'Prompt' },
+        settingsFields: {
+          summaryEnabled: { label: 'Model-generated summaries', hint: 'Off keeps the source text and the index; all four tools still work' },
+          summarySectionChars: { label: 'Target size of one chapter card', hint: 'characters; 0 follows the input budget. Smaller keeps more detail and costs more calls' },
+          summaryInputChars: { label: 'Input budget per section', hint: 'characters; 0 = derived from the context window (about 1/10, capped at 200k)' },
+          summaryMaxTokens: { label: 'Output budget per card', hint: 'tokens; 0 = from the model declaration, retried with a doubled budget when truncated' },
+          summaryMaxSegments: { label: 'Maximum chapter cards', hint: 'Only limits the number of calls; extra small chapters get merged' },
+          summaryConcurrency: { label: 'Summary concurrency', hint: 'Drop to 1-2 when the provider rate-limits you' },
+          summaryLazyThreshold: { label: 'Defer above N documents', hint: 'A batch larger than N indexes first and summarizes later; 0 = never defer' },
+          summaryReasoningEffort: { label: 'Reasoning effort', hint: 'Empty = the lowest level the model declares; extracting points needs no deep reasoning' },
+          buildConcurrency: { label: 'Build concurrency', hint: 'How many documents build at once; 1-2 is comfortable' },
+          chunkSize: { label: 'Chunk size', hint: 'characters; the target size of a snippet' },
+          chunkOverlap: { label: 'Chunk overlap', hint: 'characters shared with the next chunk, so sentences are not cut' },
+          maxUploadMb: { label: 'Upload limit', hint: 'MB per file' },
+          extractTimeoutSec: { label: 'Parse timeout', hint: 'seconds to wait for one document' },
+          pythonPath: { label: 'Python interpreter', hint: 'Empty auto-detects python / python3 / py' },
+          guidance: { label: 'Inject usage rules', hint: 'Adds the "look it up before answering, read the source when unsure" section to the system prompt' },
+        },
         health: {
           sqlite: 'FTS5 index',
           python: 'Document parsing',
@@ -567,6 +627,22 @@ window.__ModuleLoader__.load({
   align-items:center; gap:5px; white-space:nowrap; }
 .kb-composer-btn:hover { color:var(--dsw-alias-label-primary); background:var(--dsw-alias-bg-layer-1); }
 .kb-composer-btn[data-on='true'] { border-color:var(--dsw-alias-brand-primary); color:var(--dsw-alias-brand-primary); }
+.kb-form { display:flex; flex-direction:column; gap:16px; padding:4px 2px 20px; max-width:760px; }
+.kb-form-head { display:flex; align-items:baseline; gap:8px; flex-wrap:wrap; }
+.kb-form-head b { font-size:14px; }
+.kb-form-note { font-size:11.5px; line-height:16px; color:var(--dsw-alias-label-secondary); }
+.kb-group { display:flex; flex-direction:column; gap:8px; }
+.kb-group-title { font-size:11.5px; font-weight:600; line-height:16px; color:var(--dsw-alias-label-secondary);
+  border-bottom:1px solid var(--dsw-alias-border-l1); padding-bottom:4px; }
+.kb-field { display:grid; grid-template-columns:minmax(150px,240px) 1fr; gap:10px; align-items:start; }
+.kb-field-label { font-size:12.5px; line-height:18px; }
+.kb-field-hint { display:block; font-size:11px; line-height:15px; color:var(--dsw-alias-label-secondary); }
+.kb-field-control { display:flex; align-items:center; gap:8px; min-width:0; }
+.kb-field-control .kb-input { width:150px; flex:none; }
+.kb-field-control .kb-select { max-width:190px; }
+.kb-field-control input[type='checkbox'] { width:16px; height:16px; margin:1px 0 0; }
+.kb-field-unit { font-size:11px; color:var(--dsw-alias-label-secondary); white-space:nowrap; }
+.kb-form-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding-top:4px; }
 `
 
     // ------------------------------------------------------------ rail icon ----
@@ -632,6 +708,181 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /**
+     * The plugin settings form.
+     *
+     * DSH renders no form for a plugin's `Config`, so this is the only place a
+     * user can change those knobs without opening YAML. The Host decides which
+     * fields exist and what their bounds are (`GET /kb/config`); this component
+     * only draws what it receives and posts back the changed keys.
+     */
+    function KbSettings({ onClose, onSaved }) {
+      useLocaleTick()
+      const t = text()
+      const [data, setData] = useState(null)
+      const [draft, setDraft] = useState({})
+      const [failure, setFailure] = useState('')
+      const [busy, setBusy] = useState(false)
+      const [savedNote, setSavedNote] = useState('')
+
+      useEffect(() => {
+        let alive = true
+        api('/config')
+          .then((body) => {
+            if (!alive) return
+            setData(body)
+            setDraft({ ...body.values })
+          })
+          .catch((error) => {
+            if (!alive) return
+            setFailure(String(error?.message ?? error))
+            setData({ fields: [], values: {}, writable: false, root: '' })
+          })
+        return () => {
+          alive = false
+        }
+      }, [])
+
+      const setField = (key, value) => setDraft((current) => ({ ...current, [key]: value }))
+
+      const save = async () => {
+        if (data === null) return
+        const patch = {}
+        for (const field of data.fields) {
+          const before = data.values[field.key]
+          const after = draft[field.key]
+          const changed =
+            field.kind === 'number'
+              ? Number(after) !== Number(before)
+              : field.kind === 'boolean'
+                ? after !== before
+                : String(after) !== String(before)
+          if (changed) patch[field.key] = after
+        }
+        if (Object.keys(patch).length === 0) {
+          setFailure(t.settingsNoChange)
+          return
+        }
+        setBusy(true)
+        setFailure('')
+        try {
+          await postJson('/config', { patch })
+          setData((current) => (current === null ? current : { ...current, values: { ...current.values, ...patch } }))
+          setDraft((current) => ({ ...current, ...patch }))
+          setSavedNote(t.settingsSaved)
+          if (typeof onSaved === 'function') onSaved()
+        } catch (error) {
+          setFailure(String(error?.message ?? error))
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      const renderField = (field) => {
+        const meta = t.settingsFields[field.key] ?? { label: field.key, hint: '' }
+        const value = draft[field.key]
+        let control
+        if (field.kind === 'boolean') {
+          control = h('input', {
+            type: 'checkbox',
+            checked: value !== false,
+            onChange: (event) => setField(field.key, event.target.checked),
+          })
+        } else if (field.kind === 'select') {
+          control = h(
+            'select',
+            { className: 'kb-select', value: String(value ?? ''), onChange: (event) => setField(field.key, event.target.value) },
+            field.options.map((option) =>
+              h('option', { key: option === '' ? '__auto' : option, value: option }, option === '' ? t.settingsAuto : option),
+            ),
+          )
+        } else if (field.kind === 'number') {
+          control = h('input', {
+            className: 'kb-input',
+            type: 'number',
+            min: field.min,
+            max: field.max,
+            step: field.step,
+            value: value ?? 0,
+            onChange: (event) => setField(field.key, event.target.value),
+          })
+        } else {
+          control = h('input', {
+            className: 'kb-input',
+            type: 'text',
+            value: value ?? '',
+            placeholder: t.settingsAuto,
+            onChange: (event) => setField(field.key, event.target.value),
+          })
+        }
+        return h(
+          'label',
+          { key: field.key, className: 'kb-field' },
+          h('span', { className: 'kb-field-label' }, meta.label, h('span', { className: 'kb-field-hint' }, meta.hint)),
+          h(
+            'span',
+            { className: 'kb-field-control' },
+            control,
+            field.kind === 'number' && field.max >= 1000
+              ? h('span', { className: 'kb-field-unit' }, `${field.min}–${field.max}`)
+              : null,
+          ),
+        )
+      }
+
+      if (data === null) {
+        if (failure === '') return h('div', { className: 'kb-note' }, t.loading)
+        return h(
+          'div',
+          { className: 'kb-note kb-error' },
+          `${t.loadFailed}：${failure}`,
+          h('br'),
+          h('button', { className: 'kb-btn', type: 'button', style: { marginTop: 10 }, onClick: onClose }, t.settingsBack),
+        )
+      }
+
+      const groups = ['summary', 'build', 'upload', 'prompt']
+      return h(
+        'div',
+        { className: 'kb-form' },
+        h(
+          'div',
+          null,
+          h('div', { className: 'kb-form-head' }, h('b', null, t.settingsTitle), h('span', { className: 'kb-form-note' }, t.settingsIntro)),
+          h('div', { className: 'kb-form-note' }, `${t.settingsRoot}：${data.root}`),
+          h('div', { className: 'kb-warnline' }, t.settingsRestart),
+          data.writable === false ? h('div', { className: 'kb-form-note kb-error', style: { marginTop: 6 } }, t.settingsUnavailable) : null,
+        ),
+        ...groups.map((group) => {
+          const fields = data.fields.filter((field) => field.group === group)
+          if (fields.length === 0) return null
+          return h(
+            'div',
+            { key: group, className: 'kb-group' },
+            h('div', { className: 'kb-group-title' }, t.settingsGroups[group] ?? group),
+            ...fields.map(renderField),
+          )
+        }),
+        h(
+          'div',
+          { className: 'kb-form-actions' },
+          h(
+            'button',
+            {
+              className: 'kb-btn kb-btn-primary',
+              type: 'button',
+              disabled: busy || data.writable === false,
+              onClick: () => void save(),
+            },
+            busy ? t.settingsSaving : t.settingsSave,
+          ),
+          h('button', { className: 'kb-btn', type: 'button', onClick: onClose }, t.settingsBack),
+          savedNote !== '' ? h('span', { className: 'kb-form-note' }, savedNote) : null,
+          failure !== '' ? h('span', { className: 'kb-form-note kb-error' }, failure) : null,
+        ),
+      )
+    }
+
     function KbPanelBoundary() {
       return h(KbBoundary, null, h(KbPanel))
     }
@@ -658,6 +909,7 @@ window.__ModuleLoader__.load({
       const [activeId, setActiveId] = useState(null)
       const [docs, setDocs] = useState([])
       const [tab, setTab] = useState('docs')
+      const [settingsOpen, setSettingsOpen] = useState(false)
       const [wiki, setWiki] = useState({ index: '' })
       const [preview, setPreview] = useState(null)
       const [chapters, setChapters] = useState(null)
@@ -1158,6 +1410,15 @@ window.__ModuleLoader__.load({
       )
 
       const body = (() => {
+        if (settingsOpen) {
+          return h(KbSettings, {
+            onClose: () => setSettingsOpen(false),
+            onSaved: () => {
+              loadHealth()
+              loadList()
+            },
+          })
+        }
         if (phase === 'loading') return h('div', { className: 'kb-note' }, t.loading)
         if (phase === 'error') {
           return h(
@@ -1608,6 +1869,17 @@ window.__ModuleLoader__.load({
               t.newKb,
             ),
             h('button', { className: 'kb-btn', type: 'button', onClick: () => { loadList(); loadHealth() } }, t.refresh),
+            h(
+              'button',
+              {
+                className: 'kb-btn',
+                type: 'button',
+                title: t.settingsTitle,
+                'data-active': settingsOpen ? 'true' : 'false',
+                onClick: () => setSettingsOpen((open) => !open),
+              },
+              t.settings,
+            ),
           ),
         ),
         h(

@@ -144,7 +144,21 @@ try {
       return { page: Number(extra) || 1, pages: 10 }
     },
   }
-  const ctx = { get: () => undefined }
+  // A fake config editor: the settings route must write through it, and only
+// through it — never by rewriting the profile's YAML by hand.
+const configWrites = []
+const configRow = { id: 'include:dsh-kb-layers', name: 'dsh-kb-layers', patchId: 'dsh-kb-layers' }
+const ctx = {
+  get(name) {
+    if (name !== 'configEditor') return undefined
+    return {
+      entries: () => [configRow],
+      async edit(row, mutate) {
+        configWrites.push({ row: row.name, next: mutate({ summaryEnabled: true, chunkSize: 900, root: '' }) })
+      },
+    }
+  },
+}
   const wiki = createWiki({ ctx, config: { summaryEnabled: true }, store, logger: console })
   await wiki.rebuildIndex(kb)
 
@@ -157,6 +171,7 @@ try {
     python,
     config: { maxUploadMb: 1 },
     logger: console,
+    ctx,
   })
 
   // ---- /kb/wiki: map only ----
@@ -220,6 +235,50 @@ try {
   // The extracted file is gone too, and the remaining pending doc is untouched.
   check('deleting a document removes its extracted text', (await stat(store.extractedFile(kb, DOC)).then(() => true, () => false)) === false)
   check('the other document is untouched', (await store.getDoc(kb, PENDING)) !== null)
+
+  // ---- /kb/config: the settings form is Host-declared, and writes go through
+  // the config editor rather than by rewriting the profile's YAML ----
+  const cfg = await call(handler, 'GET', '/kb/config')
+  check('/kb/config answers', cfg.status === 200 && Array.isArray(cfg.json?.fields), JSON.stringify(cfg.json))
+  check('/kb/config reports the row as writable', cfg.json?.writable === true, JSON.stringify(cfg.json?.writable))
+  check(
+    '/kb/config falls back to the schema defaults for keys the row omits',
+    cfg.json?.values?.chunkSize === 900 && cfg.json?.values?.summarySectionChars === 24000 && cfg.json?.values?.guidance === true,
+    JSON.stringify(cfg.json?.values),
+  )
+
+  const badKey = await call(handler, 'POST', '/kb/config', { patch: { nope: 1 } })
+  check(
+    '/kb/config rejects an unknown key',
+    badKey.status === 400 && String(badKey.json?.error ?? '').includes('未知配置项'),
+    JSON.stringify(badKey.json),
+  )
+
+  const outOfRange = await call(handler, 'POST', '/kb/config', { patch: { chunkSize: 999999 } })
+  check(
+    '/kb/config rejects an out-of-range number',
+    outOfRange.status === 400 && String(outOfRange.json?.error ?? '').includes('chunkSize'),
+    JSON.stringify(outOfRange.json),
+  )
+
+  const emptyPatch = await call(handler, 'POST', '/kb/config', { patch: {} })
+  check('/kb/config rejects an empty patch', emptyPatch.status === 400, JSON.stringify(emptyPatch.json))
+
+  const saved = await call(handler, 'POST', '/kb/config', { patch: { chunkSize: 1200, guidance: false } })
+  check(
+    '/kb/config writes through the config editor',
+    saved.status === 200 &&
+      configWrites.length === 1 &&
+      configWrites[0].next.chunkSize === 1200 &&
+      configWrites[0].next.guidance === false,
+    JSON.stringify({ status: saved.status, configWrites }),
+  )
+  check(
+    '/kb/config keeps the keys it did not touch',
+    configWrites[0]?.next?.summaryEnabled === true && configWrites[0]?.next?.root === '',
+    JSON.stringify(configWrites[0]),
+  )
+  check('/kb/config says a reload follows the write', saved.json?.restart === true, JSON.stringify(saved.json))
 
   engine.closeAll()
   await store.deleteKb(kb)

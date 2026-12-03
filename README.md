@@ -78,6 +78,7 @@ pip install pymupdf python-docx python-pptx openpyxl
 3. 直接提问。挂载后模型获得四个工具：`kb_overview` → `kb_search` → `kb_read_source` → `kb_inspect_raw`。
 4. 建完库想先验证召回，用管理页的 **「检索测试」** 标签：输入一个你真会问的问题，结果与 Agent 的
    `kb_search` 同源（同样的分档、同文档上限和章节卡检索），不用先开会话。
+5. 摘要粒度、并发、切片大小这些要调，点管理页右上角 **「设置」**：表单写回 profile 配置，保存后插件重载一次。
 
 没挂载任何库的会话，这四个工具对模型完全不可见，不占 token，也不会误触发。
 
@@ -118,17 +119,18 @@ $DSH_HOME/kb/
 
 ## 配置
 
-全部键都有默认值，写在 profile 的 `cordis.patch.yml` 里这一行的 `config:` 下（也可以用 `~/.dsh/profiles/<profile>/cordis.patch.yml`
-直接改）。改完 `remove_bundle` → `install_bundle` 或重启生效。
+两种改法：
 
-两点需要说清楚，免得找错地方：
+- **管理页右上角「设置」**：摘要开关、章节卡长度、输入上限、并发、懒摘要阈值、切片长度与重叠、构建并发、
+  上传上限、解析超时、Python 路径、是否注入使用规则——这 15 个键做成表单，保存即写回 profile 的
+  `cordis.patch.yml`，插件随后重载一次（正在跑的解析/摘要会中断，面板上会先提示）。
+- **直接编辑 profile 的 `cordis.patch.yml`**：`root`、`defaultMountKbIds` 没有做进设置页；
+  `summaryProvider` / `summaryModel` 在标题栏的下拉框里选，效果与手改 YAML 相同。
 
-- **DSH 的「设置 → 插件」是只读清单**，不提供表单。它的 `Config` 声明只用于激活时校验这一行的
-  `config`，不会自动长出一个设置页。
-- 面板里唯一能改的键是「摘要模型」（标题栏下拉框），它写入的就是 `summaryProvider` / `summaryModel`；
-  其余键需要在 YAML 里改。
+> 说明：DSH 的「设置 → 插件」是只读清单，不会为插件的 `Config` 自动生成表单——设置页是这个插件自己画的，
+> 字段、范围和校验都在 `lib/settings.js` 里，客户端只负责渲染服务端给的清单。
 
-常用项：
+所有键都有默认值。常用项：
 
 | 键 | 作用 |
 |---|---|

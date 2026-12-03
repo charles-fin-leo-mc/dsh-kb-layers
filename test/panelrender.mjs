@@ -116,6 +116,7 @@ const units = [
 ]
 
 const modelPosts = []
+const configPosts = []
 const routes = [
   [/\/kb\/list/, () => ({    ok: true,
     root: 'C:/kb',
@@ -172,6 +173,18 @@ const routes = [
       },
     ],
   })],
+  [/\/kb\/config$/, () => ({
+    ok: true,
+    root: 'C:/kb',
+    writable: true,
+    fields: [
+      { group: 'summary', key: 'summaryEnabled', kind: 'boolean', default: true },
+      { group: 'summary', key: 'summarySectionChars', kind: 'number', min: 0, max: 200000, step: 1000, default: 24000 },
+      { group: 'summary', key: 'summaryReasoningEffort', kind: 'select', options: ['', 'low'], default: '' },
+      { group: 'build', key: 'chunkSize', kind: 'number', min: 200, max: 4000, step: 50, default: 900 },
+    ],
+    values: { summaryEnabled: true, summarySectionChars: 24000, summaryReasoningEffort: '', chunkSize: 900 },
+  })],
   [/\/kb\/models/, () => ({
     ok: true,
     routes: [
@@ -192,6 +205,11 @@ const routes = [
 globalThis.fetch = async (url, init = {}) => {
   const target = String(url)
   const method = String(init?.method ?? 'GET').toUpperCase()
+  if (target.includes('/kb/config') && method === 'POST') {
+    const sent = JSON.parse(String(init.body ?? '{}'))
+    configPosts.push(sent.patch ?? {})
+    return { ok: true, status: 200, json: async () => ({ ok: true, values: sent.patch ?? {}, saved: sent.patch ?? {}, restart: true }) }
+  }
   if (target.includes('/kb/models') && method === 'POST') {
     const sent = JSON.parse(String(init.body ?? '{}'))
     modelPosts.push(sent)
@@ -426,6 +444,32 @@ check(
   textOf(hits[0]),
 )
 check('a figure hit is flagged', textOf(hits[0]).includes('该页含图'))
+
+// ---- settings form: the only editable surface besides the model picker ----
+const settingsButton = byTag(tree, 'button').find((node) => textOf(node) === '设置')
+check('the header offers a settings button', settingsButton !== undefined)
+tree = await click(settingsButton)
+tree = await settle()
+check('the settings form renders', byClass(tree, 'kb-form').length === 1, String(byClass(tree, 'kb-form').length))
+const groupTitles = byClass(tree, 'kb-group-title').map(textOf)
+check('the form groups its fields', groupTitles.length >= 2 && groupTitles.join('|').includes('摘要'), groupTitles.join('|'))
+check('a boolean field renders as a checkbox', byTag(tree, 'input').some((node) => node.props.type === 'checkbox'))
+const numbers = byTag(tree, 'input').filter((node) => node.props.type === 'number')
+check('number fields render with their bounds', numbers.length >= 2 && numbers[0].props.max === 200000, JSON.stringify(numbers.map((n) => [n.props.value, n.props.min, n.props.max])))
+check('the select field offers the auto option', byTag(tree, 'select').some((node) => textOf(node).includes('自动')))
+
+numbers[1].props.onChange({ target: { value: '1200' } })
+tree = await settle()
+const saveButton = byTag(tree, 'button').find((node) => textOf(node) === '保存')
+check('the form has a save button', saveButton !== undefined)
+tree = await click(saveButton)
+tree = await settle()
+check(
+  'saving posts only the changed key',
+  configPosts.length === 1 && Object.keys(configPosts[0]).length === 1 && configPosts[0].chunkSize === '1200',
+  JSON.stringify(configPosts),
+)
+check('the form reports the save', textOf(tree).includes('已保存'), textOf(tree).slice(0, 120))
 
 console.log(failures === 0 ? '\nall panel checks passed' : `\n${failures} panel check(s) failed`)
 process.exitCode = failures === 0 ? 0 : 1

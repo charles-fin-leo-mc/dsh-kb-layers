@@ -98,7 +98,7 @@ export function apply(ctx, config = {}) {
     })
     .catch((error) => logger?.warn?.(`dsh-kb-layers: 初始化失败：${String(error?.message ?? error)}`))
 
-  const routes = createRoutes({ store, engine, wiki, hub, pipeline, python, config, logger })
+  const routes = createRoutes({ store, engine, wiki, hub, pipeline, python, config, logger, ctx })
 
   /**
    * Mount the route on whichever context owns the Web server.
