@@ -1,0 +1,43 @@
+name: publish
+
+# Trusted publishing: 打 tag 触发，OIDC 现签短期令牌，仓库里不存任何 npm token。
+# 注意：workflow 只在被 tag 的那次提交上生效，改了本文件要重打 tag 才会跑到新版。
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write # 必需，否则拿不到 OIDC 令牌
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      # 仓库里没有 lockfile，所以用 install 而不是 ci
+      - name: Install
+        run: npm install --no-audit --no-fund
+
+      - name: Offline tests
+        run: npm test
+
+      - name: Tag must match package.json version
+        run: |
+          PKG=$(node -p "require('./package.json').version")
+          TAG=${GITHUB_REF_NAME#v}
+          if [ "$PKG" != "$TAG" ]; then
+            echo "version mismatch: package.json=$PKG tag=$TAG"
+            exit 1
+          fi
+
+      - name: Publish
+        run: npm publish --access public --registry https://registry.npmjs.org
