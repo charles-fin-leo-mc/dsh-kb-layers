@@ -1,0 +1,14 @@
+# npm 发布时再排一次，防止本机跑过 Python 后把字节码一起发出去
+# （.gitignore 只管 git；`files` 里的目录仍会被这里的规则再筛一遍）
+__pycache__/
+*.py[cod]
+*.pyo
+
+# 测试与本地数据不进包
+test/
+kb/
+.runtime/
+*.log
+*.tmp
+.DS_Store
+Thumbs.db

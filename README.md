@@ -22,11 +22,15 @@
 
 ```bash
 pip install pymupdf python-docx python-pptx openpyxl
+pip install pillow   # 可选：过滤母版小图标、把 .emf/.wmf 转 PNG；缺了只降级不报错
 ```
 
 没装 Python 时插件照常工作，只是这几种格式解析不了，管理页的健康状态会显示「文档解析 不可用」。
 
 兼容性：DSH `>=0.2.0-rc.1 <0.3.0-0`（区间含 rc 预发布），Node `>=22.5`（依赖内置 `node:sqlite` 的 FTS5）。
+
+**从 0.1.x 升上来**：代码热更后刷新一次浏览器页面即可。已有的 PPT 文档要**重建一次**才有
+`figurePages`（视觉识图的选页依据）；不重建不影响检索，只是那些文档不会被识图。
 
 ## 截图
 
