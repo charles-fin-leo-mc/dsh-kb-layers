@@ -17,6 +17,7 @@ import { createPythonBridge } from './lib/python.js'
 import { createRoutes } from './lib/routes.js'
 import { createStore } from './lib/store.js'
 import { registerTools } from './lib/tools.js'
+import { createVision } from './lib/vision.js'
 import { createWiki } from './lib/wiki.js'
 
 export const name = PLUGIN_ID
@@ -44,6 +45,21 @@ export const Config = z.object({
     .number()
     .default(50)
     .description('单次上传超过多少篇时延后生成摘要（解析/索引照跑，首次精读或手动点「生成摘要」时触发）；0 表示从不延后'),
+  visionMode: z
+    .string()
+    .default('sparse')
+    .description('视觉识图：off=关闭，sparse=只处理含图且正文很少的页（默认），all=所有含图页'),
+  visionProvider: z
+    .string()
+    .default('')
+    .description('识图模型 provider。留空回落摘要模型，再回落默认模型；填固定值则不跟随聊天模型切换'),
+  visionModel: z.string().default('').description('识图模型 id；留空跟随摘要模型'),
+  visionSparseThreshold: z
+    .number()
+    .default(120)
+    .description('少字页阈值（字符）：正文少于它的含图页才识图；横版 PPT 页自动放宽到 180'),
+  visionMaxPages: z.number().default(80).description('单篇最多识图单元数，防止几百页扫描件意外刷爆额度'),
+  visionConcurrency: z.number().default(2).description('识图并发数（1-4）'),
   defaultMountKbIds: z.array(z.string()).default([]).description('新会话默认挂载的知识库 id 列表；留空则不自动挂载'),
   buildConcurrency: z.number().default(1).description('同时构建的文档数（1-4）'),
   chunkSize: z.number().default(900).description('切片目标长度（字符）'),
@@ -82,9 +98,10 @@ export function apply(ctx, config = {}) {
     configuredPath: String(config?.pythonPath ?? ''),
   })
   const wiki = createWiki({ ctx, config, store, logger })
-  const pipeline = createPipeline({ store, engine, wiki, hub, python, config, logger })
+  const vision = createVision({ ctx, config, store, logger, python })
+  const pipeline = createPipeline({ store, engine, wiki, hub, python, config, logger, vision })
 
-  const tools = registerTools({ ctx, store, engine, wiki, pipeline, python, logger })
+  const tools = registerTools({ ctx, store, engine, wiki, pipeline, python, logger, vision })
   const prompt = registerPrompt({ ctx, store, config })
 
   // Loading the registry synchronously would block activation; the panel asks
@@ -98,7 +115,7 @@ export function apply(ctx, config = {}) {
     })
     .catch((error) => logger?.warn?.(`dsh-kb-layers: 初始化失败：${String(error?.message ?? error)}`))
 
-  const routes = createRoutes({ store, engine, wiki, hub, pipeline, python, config, logger, ctx })
+  const routes = createRoutes({ store, engine, wiki, hub, pipeline, python, config, logger, ctx, vision })
 
   /**
    * Mount the route on whichever context owns the Web server.

@@ -79,6 +79,42 @@ try {
   const outline = outlineOf(SAMPLE)
   check('outline finds headings', outline.length >= 4, JSON.stringify(outline.map((item) => item.title)))
 
+  // ---- PowerPoint pages are pages ----
+  // The PowerPoint extractor writes `<!-- slide:N -->`, and every reader here
+  // treats it as a page coordinate: chunk anchors, the outline's page numbers,
+  // and the page-window reader. Missing one of the three is silent — the
+  // chapter tree just stops carrying page references for every deck.
+  const DECK = `<!-- slide:1 -->
+## 第 1 页：系统总览
+本页说明系统的总体结构。
+
+<!-- slide:2 -->
+<!-- figures:1 -->
+## 第 2 页：接口拓扑
+接口拓扑见下图，峰值吞吐 525 次/秒。
+`
+  const deckChunks = chunkMarkdown(DECK, { chunkSize: 400, overlap: 0 })
+  check(
+    'slide markers give chunks a page span',
+    deckChunks.length > 0 &&
+      deckChunks[0].pageStart === 1 &&
+      deckChunks[deckChunks.length - 1].pageEnd === 2,
+    JSON.stringify(deckChunks.map((chunk) => [chunk.pageStart, chunk.pageEnd])),
+  )
+  const deckOutline = outlineOf(DECK)
+  check(
+    'the outline carries slide numbers as pages',
+    deckOutline.length === 2 && deckOutline[1].page === 2,
+    JSON.stringify(deckOutline.map((item) => [item.title, item.page])),
+  )
+  const deckLines = splitLines(DECK)
+  const deckPage = findPageRange(deckLines, 2, 2)
+  check(
+    'a slide can be read by page number',
+    deckPage.found === true && sliceLines(deckLines, deckPage.fromLine, deckPage.toLine).text.includes('525 次/秒'),
+    JSON.stringify(deckPage),
+  )
+
   // ---- store + engine ----
   const store = createStore(root)
   await store.init()

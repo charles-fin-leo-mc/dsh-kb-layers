@@ -129,7 +129,7 @@ window.__ModuleLoader__.load({
         settingsNoChange: '没有改动',
         settingsUnavailable: '当前 profile 不允许写配置（没有 configEditor），请直接编辑 cordis.patch.yml',
         settingsAuto: '自动',
-        settingsGroups: { summary: '摘要与知识层', build: '构建与切片', upload: '上传与解析', prompt: '提示词' },
+        settingsGroups: { summary: '摘要与知识层', vision: '视觉识图', build: '构建与切片', upload: '上传与解析', prompt: '提示词' },
         settingsFields: {
           summaryEnabled: { label: '用模型生成摘要', hint: '关掉后只保留原文层与检索层，四个工具照常可用' },
           summarySectionChars: { label: '单张章节卡目标长度', hint: '字符；0 = 跟随输入上限。调小细节更全，调用更多' },
@@ -139,6 +139,15 @@ window.__ModuleLoader__.load({
           summaryConcurrency: { label: '摘要并发', hint: '被服务商限流就降到 1-2' },
           summaryLazyThreshold: { label: '批量延后阈值', hint: '一次导入超过 N 篇时先只建索引；0 = 从不延后' },
           summaryReasoningEffort: { label: '思考强度', hint: '留空 = 自动取该模型最低档；整理要点不需要深度推理' },
+          visionMode: { label: '识图模式', hint: 'sparse 只处理含图且正文很少的页；all 处理所有含图页；off 关闭' },
+          visionProvider: { label: '视觉模型 provider', hint: '留空跟随摘要模型的 provider；识图调用单独计费' },
+          visionModel: { label: '视觉模型 id', hint: '留空跟随摘要模型；必须支持图片输入，否则每页识图都会失败' },
+          visionSparseThreshold: {
+            label: '少字页阈值',
+            hint: '字符；sparse 下正文少于这个字数的含图页才渲染。调大覆盖更多页，也更贵',
+          },
+          visionMaxPages: { label: '单篇识图页数上限', hint: '每篇最多渲染多少页；超出的页只留标记，不调模型' },
+          visionConcurrency: { label: '识图并发', hint: '同时请求几页；被视觉服务限流就降到 1' },
           buildConcurrency: { label: '构建并发', hint: '同时构建几篇；1-2 比较稳妥' },
           chunkSize: { label: '切片长度', hint: '字符；检索片段的目标大小' },
           chunkOverlap: { label: '切片重叠', hint: '字符；相邻片段的重叠，避免切断句子' },
@@ -258,7 +267,7 @@ window.__ModuleLoader__.load({
         settingsNoChange: 'Nothing changed',
         settingsUnavailable: 'This profile does not allow config writes (no configEditor); edit cordis.patch.yml instead',
         settingsAuto: 'auto',
-        settingsGroups: { summary: 'Summaries and cards', build: 'Build and chunks', upload: 'Upload and parsing', prompt: 'Prompt' },
+        settingsGroups: { summary: 'Summaries and cards', vision: 'Vision indexing', build: 'Build and chunks', upload: 'Upload and parsing', prompt: 'Prompt' },
         settingsFields: {
           summaryEnabled: { label: 'Model-generated summaries', hint: 'Off keeps the source text and the index; all four tools still work' },
           summarySectionChars: { label: 'Target size of one chapter card', hint: 'characters; 0 follows the input budget. Smaller keeps more detail and costs more calls' },
@@ -268,6 +277,15 @@ window.__ModuleLoader__.load({
           summaryConcurrency: { label: 'Summary concurrency', hint: 'Drop to 1-2 when the provider rate-limits you' },
           summaryLazyThreshold: { label: 'Defer above N documents', hint: 'A batch larger than N indexes first and summarizes later; 0 = never defer' },
           summaryReasoningEffort: { label: 'Reasoning effort', hint: 'Empty = the lowest level the model declares; extracting points needs no deep reasoning' },
+          visionMode: { label: 'Vision mode', hint: 'sparse renders only image pages with little text; all renders every page with images; off disables' },
+          visionProvider: { label: 'Vision model provider', hint: 'Empty follows the summary model provider; vision calls are billed separately' },
+          visionModel: { label: 'Vision model id', hint: 'Empty follows the summary model; it must accept images or every page fails' },
+          visionSparseThreshold: {
+            label: 'Sparse-page threshold',
+            hint: 'characters; under sparse only image pages with less text than this are rendered. Higher covers more pages and costs more',
+          },
+          visionMaxPages: { label: 'Pages per document', hint: 'How many pages of one document get rendered; the rest keep only a marker and make no model call' },
+          visionConcurrency: { label: 'Vision concurrency', hint: 'How many pages are requested at once; drop to 1 when the vision provider rate-limits you' },
           buildConcurrency: { label: 'Build concurrency', hint: 'How many documents build at once; 1-2 is comfortable' },
           chunkSize: { label: 'Chunk size', hint: 'characters; the target size of a snippet' },
           chunkOverlap: { label: 'Chunk overlap', hint: 'characters shared with the next chunk, so sentences are not cut' },
@@ -854,7 +872,7 @@ window.__ModuleLoader__.load({
         )
       }
 
-      const groups = ['summary', 'build', 'upload', 'prompt']
+      const groups = ['summary', 'vision', 'build', 'upload', 'prompt']
       return h(
         'div',
         { className: 'kb-form' },
@@ -1537,6 +1555,7 @@ window.__ModuleLoader__.load({
                                 doc.summaryStage ? `摘要 ${doc.summaryStage}` : '',
                                 doc.scannedPages > 0 ? `⚠ ${doc.scannedPages} 页图片` : '',
                                 doc.figures > 0 ? `${doc.figures} 页含图` : '',
+                                doc.visionPages > 0 ? `${doc.visionPages} 页识图` : '',
                                 doc.tables > 0 ? `${doc.tables} 表` : '',
                                 doc.images > 0 ? `${doc.images} 内嵌图` : '',
                                 doc.headings > 0 ? `${doc.headings} 标题` : '',
@@ -1549,6 +1568,7 @@ window.__ModuleLoader__.load({
                               ? h('div', { className: 'kb-doc-meta kb-warn' }, t.summaryPending)
                               : null,
                             doc.summaryNote ? h('div', { className: 'kb-doc-meta kb-warn' }, `⚠ ${doc.summaryNote}`) : null,
+                            doc.visionNote ? h('div', { className: 'kb-doc-meta kb-warn' }, `⚠ ${doc.visionNote}`) : null,
                           ),
                           h('span', { className: 'kb-badge', 'data-state': doc.status }, statusLabel(t, doc.status)),
                           h(
@@ -1625,7 +1645,9 @@ window.__ModuleLoader__.load({
                                 h(
                                   'span',
                                   { className: 'kb-hit-doc' },
-                                  `${hit.docName}${hit.section ? ` · §${hit.section}` : ''}${hit.kind === 'card' ? ' · 章节卡' : ''}`,
+                                  `${hit.docName}${hit.section ? ` · §${hit.section}` : ''}${
+                                    hit.kind === 'card' ? ' · 章节卡' : hit.kind === 'vision' ? ' · 视觉笔记' : ''
+                                  }`,
                                 ),
                                 h(
                                   'span',
@@ -1636,6 +1658,13 @@ window.__ModuleLoader__.load({
                                 ),
                               ),
                               hit.figure ? h('div', { className: 'kb-doc-meta kb-warn' }, '⚠ 该页含图/框图，细节需 kb_inspect_raw 看原图') : null,
+                              hit.kind === 'vision'
+                                ? h(
+                                    'div',
+                                    { className: 'kb-doc-meta kb-warn' },
+                                    '⚠ 视觉笔记是对图面的描述，不是原文：引用数值/编号前请 kb_inspect_raw 看原页',
+                                  )
+                                : null,
                               h('div', { className: 'kb-hit-text' }, hit.text),
                             ),
                           ),
@@ -2342,4 +2371,3 @@ window.__ModuleLoader__.load({
     }
   },
 })
-

@@ -16,7 +16,7 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { extractDocument, extractionKind, legacyTarget } from '../lib/extract.js'
+import { extractDocument, extractionKind, legacyTarget, supportedExtensions } from '../lib/extract.js'
 import { createPythonBridge } from '../lib/python.js'
 
 let passed = 0
@@ -87,7 +87,12 @@ async function extract(name, bytes) {
 try {
   console.log('\n== dispatch')
   check("extractionKind('doc') 走 python 解析", extractionKind('doc') === 'python', extractionKind('doc'))
-  check("extractionKind('ppt') 仍是 legacy", extractionKind('ppt') === 'legacy')
+  // Legacy PowerPoint is accepted now: it is converted to .pptx (COM, then
+  // LibreOffice) and parsed with python-pptx, so it must not hit the "另存为
+  // .pptx 后重传" rejection path that .xls still uses.
+  check("extractionKind('ppt') 是 legacy-ppt（先转换再解析）", extractionKind('ppt') === 'legacy-ppt', extractionKind('ppt'))
+  check("extractionKind('xls') 仍是 legacy", extractionKind('xls') === 'legacy', extractionKind('xls'))
+  check('.ppt 支持上传', supportedExtensions().includes('ppt'))
   check("legacyTarget('ppt') === 'pptx'", legacyTarget('ppt') === 'pptx')
   check("legacyTarget('doc') 为空（.doc 已支持）", legacyTarget('doc') === '')
 

@@ -8,21 +8,26 @@ statistics on stdout.
     extract.py <kind> <source> <out> [extra]
 
 kinds:
-    pdf        page markers + page text + per-page figure signal
+    pdf        page markers + page text + per-page figure/vector signal
     docx       headings, paragraphs, tables; embedded pictures saved to [extra]
     doc        legacy .doc: OLE2 piece table, or RTF/HTML/docx under a .doc name
-    pptx       one section per slide, pictures saved to [extra]
+    pptx       one section per slide: title heading, group/SmartArt/notes text,
+               de-duplicated pictures, `<!-- figures:K -->` and the
+               landscape/sparse-page signals the visual index selects on
     xlsx       one section per sheet, markdown tables
-    pdf-page   render one page to PNG (extra = 1-based page number)
+    pdf-page   render one page to PNG or JPEG (extra = <page>[:auto|<scale>])
     xlsx-sheet dump one sheet as a markdown table (extra = sheet name)
 """
 
 import html
+import hashlib
+import io
 import json
 import os
 import re
 import struct
 import sys
+from xml.etree import ElementTree
 
 
 def fail(message, code=3):
@@ -244,33 +249,115 @@ def render_page(page_no, text, marks, figures=0):
     return "\n".join(out).strip("\n")
 
 
-# A raster image on the page, or this many Bezier curves, means a diagram.
-#
-# Straight lines are how a table is drawn, so counting path items does not tell
-# the two apart; curves and fills do. `fill` is deliberately not counted: a
-# table with shaded header cells has hundreds of filled paths and zero curves.
-FIGURE_CURVES = 6
+# An image smaller than this, on either axis, is an icon rather than a figure.
+PDF_ICON_PX = 64
+# Drawing instructions: a vector diagram, flowchart or drawing is hundreds of
+# them, while a page of prose is zero.
+VECTOR_PAGE_MIN = 80
+# A PowerPoint export stamps a master background or a header bar on every page,
+# so "the page has an image" is not the same as "the page has a figure".
+THIN_PAGE_CHARS = 120
+THIN_LANDSCAPE_CHARS = 180
 
 
-def page_figures(page):
-    """How many figure-ish things sit on this page (0 = text only)."""
+def _pdf_page_xrefs(page):
+    """Image xrefs on the page, in drawing order (empty when unreadable)."""
     try:
-        raster = len(page.get_images(full=False))
+        return [int(item[0]) for item in page.get_images(full=True) or []]
     except Exception:
-        raster = 0
-    if raster > 0:
-        return raster
-    curves = 0
+        return []
+
+
+def _pdf_image_is_small(document, page, xref):
+    """True when the image is icon-sized however it is measured.
+
+    Two rulers apply because they answer different questions: the displayed
+    rectangle is in points and says how much room the picture takes, while
+    ``extract_image`` reports the embedded pixels and says how much detail it
+    carries. A 32 px logo stretched to a header strip is still furniture.
+    """
+    sizes = []
     try:
-        for path in page.get_drawings():
-            for item in path["items"]:
-                if item[0] == "c":
-                    curves += 1
-                    if curves >= FIGURE_CURVES:
-                        return 1
+        for rect in page.get_image_rects(xref) or []:
+            sizes.append((abs(float(rect.width)), abs(float(rect.height))))
+    except Exception:
+        pass
+    try:
+        info = document.extract_image(xref) or {}
+        sizes.append((float(info.get("width") or 0), float(info.get("height") or 0)))
+    except Exception:
+        pass
+    for width, height in sizes:
+        if width <= 0 or height <= 0:
+            continue
+        if width < PDF_ICON_PX or height < PDF_ICON_PX:
+            return True
+    return False
+
+
+def pdf_decorative_xrefs(document, page_count):
+    """Image xrefs that are page furniture: on most pages, or icon-sized.
+
+    Counting distinct pages, not occurrences: a logo placed twice on one page is
+    still one page's worth of evidence. Repetition alone is not enough on a
+    two-page file — with so few pages "half of them" proves nothing — so that
+    rule needs at least three pages.
+    """
+    counts = {}
+    small = set()
+    for index in range(page_count):
+        try:
+            page = document.load_page(index)
+        except Exception:
+            continue
+        seen = set()
+        for xref in _pdf_page_xrefs(page):
+            if xref in seen:
+                continue
+            seen.add(xref)
+            counts[xref] = counts.get(xref, 0) + 1
+            if xref not in small and _pdf_image_is_small(document, page, xref):
+                small.add(xref)
+    decorative = set(small)
+    if page_count >= 3:
+        for xref, count in counts.items():
+            if count * 2 >= page_count:
+                decorative.add(xref)
+    return decorative
+
+
+def page_figures(page, decorative=frozenset()):
+    """How many real (non-furniture) pictures sit on this page; 0 = text only.
+
+    Vector art is deliberately not counted here: ``figures:N`` keeps its old
+    "there is a raster image" meaning, and the drawn-diagram signal travels in
+    ``vectorPages`` so the caller can union the two on its own terms.
+    """
+    return len(set(_pdf_page_xrefs(page)) - set(decorative))
+
+
+def page_vectors(page):
+    """Drawing instructions on the page (paths and their items)."""
+    try:
+        paths = page.get_drawings() or []
     except Exception:
         return 0
-    return 0
+    total = 0
+    for path in paths:
+        try:
+            total += len(path.get("items") or [])
+        except Exception:
+            total += 1
+    return total
+
+
+def page_landscape(page):
+    """True when the page is wider than it is tall (PowerPoint's default)."""
+    try:
+        rect = page.rect
+        return float(rect.width) > float(rect.height)
+    except Exception:
+        return False
 
 
 # Restoring a table is only worth it when the text layer actually mangled one.
@@ -356,26 +443,44 @@ def extract_pdf(src, out):
         marks = font_marks(document)
         toc_source = "font" if marks else "none"
 
+    decorative = pdf_decorative_xrefs(document, pages)
     parts = []
     scanned = []
     thin = []
     figure_pages = []
+    vector_pages = []
+    landscape_pages = []
     table_pages = []
     table_count = 0
     for index, text in enumerate(texts, start=1):
         body = text.strip()
+        page = document.load_page(index - 1)
+        landscape = page_landscape(page)
+        if landscape:
+            landscape_pages.append(index)
         if body == "":
             scanned.append(index)
             parts.append("<!-- page:%d -->" % index)
             parts.append("<!-- scanned-page:%d -->" % index)
             parts.append("")
             continue
-        if len(body) < 40:
+        # A slide exported to PDF is mostly whitespace: its title, the footer and
+        # the labels inside the graphic already leave 60-120 characters, so the
+        # threshold has to be higher than prose's, and higher still when the page
+        # is a slide-shaped landscape one.
+        limit = THIN_LANDSCAPE_CHARS if landscape else THIN_PAGE_CHARS
+        if len(body) < limit:
             thin.append(index)
-        page = document.load_page(index - 1)
-        figures = page_figures(page)
+        figures = page_figures(page, decorative)
         if figures > 0:
             figure_pages.append(index)
+        # Only asked of pages with no real raster figure: the point of the
+        # signal is that a drawn flowchart carries no bitmap at all, and a page
+        # that already has a figure does not need a second reason to be a
+        # candidate. This also keeps the extra content-stream parse off the
+        # image-heavy pages, where it would tell us nothing new.
+        if figures == 0 and page_vectors(page) >= VECTOR_PAGE_MIN:
+            vector_pages.append(index)
         tables = page_tables(page)
         block = render_page(index, text, marks.get(index, []), figures)
         if tables:
@@ -400,6 +505,13 @@ def extract_pdf(src, out):
         "thinPages": thin[:400],
         "figurePages": figure_pages[:600],
         "figureCount": len(figure_pages),
+        # A vector-only diagram page never shows up in `figurePages` (that count
+        # is raster images), so the drawn-graphics signal is reported apart and
+        # the caller decides whether a diagram-shaped page is worth a render.
+        "vectorPages": vector_pages[:600],
+        "vectorCount": len(vector_pages),
+        "landscape": len(landscape_pages) > 0.6 * pages,
+        "landscapePages": landscape_pages[:600],
         "tablePages": table_pages[:600],
         "tableCount": table_count,
     }
@@ -417,6 +529,9 @@ IMAGE_EXT = {
     "image/x-wmf": "wmf",
 }
 
+# Metafiles: charts and pasted drawings Word stores as drawing instructions.
+VECTOR_IMAGE_EXT = ("emf", "wmf")
+
 
 def image_dir_for(image_dir, fallback):
     target = image_dir if image_dir else fallback
@@ -425,18 +540,58 @@ def image_dir_for(image_dir, fallback):
     return target
 
 
-def save_image(blob, directory, stem, seq, ext):
+def save_image(blob, directory, stem, seq, ext, base=""):
     """Write one embedded picture and return the marker that points at it.
 
     The file name is derived from the document id, not from the picture's own
     name: Word and PowerPoint both allow names that are illegal or duplicated on
     Windows, and the extracted text only needs a stable handle.
+
+    ``base`` overrides the generated name when the caller has more context than
+    a running number — a slide picture is addressed by slide and position, so
+    the reader can tell two extractions of the same deck apart.
     """
-    name = "%s-img%02d.%s" % (stem, seq, ext)
+    name = base or "%s-img%02d.%s" % (stem, seq, ext)
     path = os.path.join(directory, name)
     with open(path, "wb") as handle:
         handle.write(blob)
     return "<!-- image:%s -->" % name
+
+
+def emf_to_png(blob):
+    """Rasterise an EMF/WMF picture so a vision model can read it, or None.
+
+    Word keeps pasted charts and drawings in the Windows metafile formats, and
+    no multimodal model accepts them. Pillow renders EMF through GDI, so this
+    works on Windows and fails everywhere else; a picture that cannot be
+    converted stays byte-identical rather than costing the whole document.
+    """
+    try:
+        from PIL import Image
+    except Exception:
+        return None
+    try:
+        image = Image.open(io.BytesIO(blob))
+        image.load()
+        frame = image.convert("RGBA") if image.mode != "RGBA" else image
+    except Exception:
+        return None
+    try:
+        width, height = frame.size
+        # A metafile carries device units, which are frequently tiny; a floor
+        # keeps a pasted chart from arriving as a 20x20 thumbnail.
+        if width < 200 or height < 150:
+            factor = max(200.0 / max(1, width), 150.0 / max(1, height))
+            new_size = (max(1, int(width * factor)), max(1, int(height * factor)))
+            if new_size[0] * new_size[1] <= 16000 * 16000:
+                frame = frame.resize(new_size, Image.LANCZOS)
+        canvas = Image.new("RGB", frame.size, (255, 255, 255))
+        canvas.paste(frame, mask=frame.split()[-1])
+        buffer = io.BytesIO()
+        canvas.save(buffer, format="PNG")
+        return buffer.getvalue()
+    except Exception:
+        return None
 
 
 VML_IMAGEDATA = "{urn:schemas-microsoft-com:vml}imagedata"
@@ -480,6 +635,8 @@ def extract_docx(src, out, image_dir=""):
     directory = image_dir_for(image_dir, os.path.join(os.path.dirname(os.path.abspath(out)), "images"))
     saved = 0
     headings = 0
+    converted = 0
+    kept_vector = set()
 
     def paragraph_markdown(paragraph):
         text = paragraph.text.strip()
@@ -542,9 +699,20 @@ def extract_docx(src, out, image_dir=""):
             # which is exactly the "search cannot find that diagram" hole.
             for part in paragraph_images(paragraph):
                 ext = IMAGE_EXT.get(str(getattr(part, "content_type", "")).lower(), "png")
+                blob = part.blob
+                # A metafile is a drawing program, not a picture: no vision model
+                # reads it, so it is rasterised once here and the Markdown points
+                # at the PNG. A failed conversion keeps the original bytes.
+                if ext in VECTOR_IMAGE_EXT:
+                    png = emf_to_png(blob)
+                    if png is not None:
+                        blob, ext = png, "png"
+                        converted += 1
+                    else:
+                        kept_vector.add("." + ext)
                 try:
                     saved += 1
-                    parts.append(save_image(part.blob, directory, stem, saved, ext))
+                    parts.append(save_image(blob, directory, stem, saved, ext))
                     parts.append("")
                 except Exception:
                     saved -= 1
@@ -565,7 +733,17 @@ def extract_docx(src, out, image_dir=""):
     write_text(out, text)
     # `headings` used to be missing here, so every real .docx reported "no
     # heading hierarchy" no matter how well its styles were set.
-    return {"pages": 1, "images": saved, "headings": headings, "tocSource": toc_source}
+    notes = []
+    if kept_vector:
+        notes.append("无法栅格化的矢量图已原样保留（%s）" % "、".join(sorted(kept_vector)))
+    return {
+        "pages": 1,
+        "images": saved,
+        "headings": headings,
+        "tocSource": toc_source,
+        "imageConverted": converted,
+        "note": "；".join(notes),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -1205,55 +1383,491 @@ def extract_doc(src, out, image_dir=""):
     }
 
 
+# ---------------------------------------------------------------------------
+# PowerPoint (.pptx)
+#
+# A slide is not a text stream. The words sit inside group boxes, inside SmartArt
+# data parts and in the speaker notes; the pictures include the logo the master
+# repeats on every page. A walk over `shape.text` therefore returns the one thing
+# a knowledge base cannot afford to miss — nothing. So the deck is collected
+# first, page furniture is dropped second, and Markdown is emitted last, in
+# document order, one `## 第 N 页` heading per slide (that heading is the chapter
+# tree, there is no other structure in a deck).
+# ---------------------------------------------------------------------------
+
+GROUP_SHAPE = 6
+PICTURE_SHAPE = 13
+LINKED_PICTURE_SHAPE = 11
+TITLE_PLACEHOLDERS = (1, 3)  # PP_PLACEHOLDER.TITLE, PP_PLACEHOLDER.CENTER_TITLE
+DECORATIVE_PX = 64
+GROUP_MAX_DEPTH = 8
+SLIDE_FIGURE_PAGE_LIMIT = 600
+DGM_NS = "http://schemas.openxmlformats.org/drawingml/2006/diagram"
+DRAWING_NS = "http://schemas.openxmlformats.org/drawingml/2006/main"
+RELATIONSHIPS_NS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+
+# A page number standing in for a note is not a note.
+NOTE_PAGE_ONLY = re.compile(
+    r"^(?:"
+    r"[-—–\s]*\d{1,4}[-—–\s]*"
+    r"|第\s*\d+\s*页(?:\s*[/／]\s*共\s*\d+\s*页)?"
+    r"|共\s*\d+\s*页"
+    r"|(?:slide|page)\s*\d+(?:\s*(?:of|/)\s*\d+)?"
+    r")$",
+    re.IGNORECASE,
+)
+
+
+def _png_size(blob):
+    """(width, height) from a PNG header, or None."""
+    if len(blob) < 24 or not blob.startswith(b"\x89PNG\r\n\x1a\n") or blob[12:16] != b"IHDR":
+        return None
+    width = int.from_bytes(blob[16:20], "big")
+    height = int.from_bytes(blob[20:24], "big")
+    return (width, height) if width > 0 and height > 0 else None
+
+
+def _jpeg_size(blob):
+    """(width, height) from the first JPEG SOF segment, or None."""
+    if len(blob) < 4 or not blob.startswith(b"\xff\xd8"):
+        return None
+    offset = 2
+    limit = len(blob)
+    while offset + 3 < limit:
+        if blob[offset] != 0xFF:
+            offset += 1
+            continue
+        marker = blob[offset + 1]
+        # Standalone markers carry no length field.
+        if marker in (0x01, 0xD8) or 0xD0 <= marker <= 0xD7:
+            offset += 2
+            continue
+        if marker in (0xD9, 0xDA):
+            return None
+        length = int.from_bytes(blob[offset + 2:offset + 4], "big")
+        if 0xC0 <= marker <= 0xCF and marker not in (0xC4, 0xC8, 0xCC):
+            if offset + 9 > limit:
+                return None
+            height = int.from_bytes(blob[offset + 5:offset + 7], "big")
+            width = int.from_bytes(blob[offset + 7:offset + 9], "big")
+            return (width, height) if width > 0 and height > 0 else None
+        offset += 2 + max(2, length)
+    return None
+
+
+def image_pixel_size(blob):
+    """(width, height) in pixels, or None when the bytes cannot be measured.
+
+    Pillow reads every format PowerPoint embeds; the two header readers cover a
+    machine without it. None means "unknown", and unknown must never count as
+    small: dropping a real diagram is worse than keeping an icon.
+    """
+    try:
+        from PIL import Image
+
+        with Image.open(io.BytesIO(blob)) as image:
+            size = image.size
+        if size and size[0] > 0 and size[1] > 0:
+            return (int(size[0]), int(size[1]))
+    except Exception:
+        pass
+    return _png_size(blob) or _jpeg_size(blob)
+
+
+def _one_line(text):
+    return clean_line((text or "").replace("\n", " "))
+
+
+def _shape_id(shape):
+    try:
+        return int(shape.shape_id)
+    except Exception:
+        return 0
+
+
+def _iter_shapes(shapes, depth=0):
+    """Yield ``(shape, depth)`` in document order, descending into groups."""
+    for shape in shapes or []:
+        yield shape, depth
+        try:
+            is_group = getattr(shape, "shape_type", None) == GROUP_SHAPE
+        except Exception:
+            is_group = False
+        if is_group and depth < GROUP_MAX_DEPTH:
+            for item in _iter_shapes(getattr(shape, "shapes", None), depth + 1):
+                yield item
+
+
+def _shape_text(shape):
+    """The shape's paragraphs as Markdown lines, or "" when it has no text."""
+    try:
+        if not getattr(shape, "has_text_frame", False):
+            return ""
+        frame = shape.text_frame
+    except Exception:
+        return ""
+    if frame is None:
+        return ""
+    lines = []
+    try:
+        paragraphs = frame.paragraphs or []
+    except Exception:
+        paragraphs = []
+    for paragraph in paragraphs:
+        value = clean_line(getattr(paragraph, "text", "") or "")
+        if value:
+            lines.append(value)
+    return "\n".join(lines)
+
+
+def _shape_table(shape):
+    """The shape's table as rows of cell text, or [] when it is not a table."""
+    try:
+        if not getattr(shape, "has_table", False):
+            return []
+        table = shape.table
+    except Exception:
+        return []
+    rows = []
+    try:
+        for row in table.rows:
+            cells = [cell_text(cell.text) for cell in row.cells]
+            if any(cell != "" for cell in cells):
+                rows.append(cells)
+    except Exception:
+        return []
+    return rows
+
+
+def _shape_alt_text(shape):
+    """The picture's alt text (``descr``), or ""."""
+    node = getattr(shape, "_element", None)
+    if node is None:
+        return ""
+    try:
+        children = node.iter()
+    except Exception:
+        return ""
+    for child in children:
+        tag = getattr(child, "tag", "")
+        if not isinstance(tag, str) or not tag.endswith("}cNvPr"):
+            continue
+        # The shape's own cNvPr comes first; anything later is a child shape's.
+        return clean_line(child.get("descr") or child.get("title") or "")
+    return ""
+
+
+def _shape_picture(shape):
+    """The embedded picture behind this shape, or None when there is no blob."""
+    try:
+        image = shape.image
+        blob = image.blob
+        ext = re.sub(r"[^a-z0-9]", "", str(getattr(image, "ext", "") or "").lower()) or "png"
+    except Exception:
+        # A linked picture has no bytes of its own; there is nothing to save.
+        return None
+    if not blob:
+        return None
+    return {
+        "blob": blob,
+        "ext": ext,
+        "sha1": hashlib.sha1(blob).hexdigest(),
+        "size": image_pixel_size(blob),
+        "descr": _shape_alt_text(shape),
+    }
+
+
+def _diagram_text(shape):
+    """SmartArt node labels in document order, or "" when this is no diagram.
+
+    python-pptx does not model Diagram at all: the frame only carries
+    ``dgm:relIds`` and the node names live in a separate part
+    (``ppt/diagrams/dataN.xml``) behind the ``r:dm`` relationship. Both places
+    are searched — the data part first because that is the content, then the
+    frame's own ``a:t`` because some writers leave a fallback copy there.
+    """
+    node = getattr(shape, "_element", None)
+    if node is None:
+        return ""
+    try:
+        children = list(node.iter())
+    except Exception:
+        return ""
+    in_diagram = False
+    rel_ids = []
+    inline = []
+    for child in children:
+        tag = getattr(child, "tag", "")
+        if not isinstance(tag, str):
+            continue
+        if tag.startswith("{%s}" % DGM_NS):
+            in_diagram = True
+            rid = child.get("{%s}dm" % RELATIONSHIPS_NS)
+            if rid and rid not in rel_ids:
+                rel_ids.append(rid)
+        elif tag == "{%s}t" % DRAWING_NS:
+            value = clean_line(child.text or "")
+            if value:
+                inline.append(value)
+    if not in_diagram:
+        return ""
+    texts = []
+    rels = getattr(getattr(shape, "part", None), "rels", None)
+    for rid in rel_ids:
+        try:
+            blob = rels[rid].target_part.blob
+            tree = ElementTree.fromstring(blob)
+        except Exception:
+            continue
+        for element in tree.iter("{%s}t" % DRAWING_NS):
+            value = clean_line(element.text or "")
+            if value:
+                texts.append(value)
+    texts.extend(inline)
+    unique = []
+    seen = set()
+    for value in texts:
+        if value in seen:
+            continue
+        seen.add(value)
+        unique.append(value)
+    return "、".join(unique)
+
+
+def _slide_title(slide):
+    """``(title, shape_id)`` for the page heading, or ``("", 0)``."""
+    title_shape = None
+    try:
+        title_shape = slide.shapes.title
+    except Exception:
+        title_shape = None
+    if title_shape is not None:
+        text = _one_line(_shape_text(title_shape))
+        if text:
+            return text, _shape_id(title_shape)
+    for shape, _depth in _iter_shapes(getattr(slide, "shapes", None)):
+        try:
+            placeholder = shape.placeholder_format
+            kind = int(placeholder.type)
+        except Exception:
+            continue
+        if kind not in TITLE_PLACEHOLDERS:
+            continue
+        text = _one_line(_shape_text(shape))
+        if text:
+            return text, _shape_id(shape)
+    return "", 0
+
+
+def _slide_notes(slide):
+    """Speaker notes with page-number placeholders removed, or ""."""
+    try:
+        if not getattr(slide, "has_notes_slide", False):
+            return ""
+        frame = slide.notes_slide.notes_text_frame
+        text = (frame.text or "") if frame is not None else ""
+    except Exception:
+        return ""
+    lines = []
+    for raw in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+        value = clean_line(raw)
+        if value and not NOTE_PAGE_ONLY.match(value):
+            lines.append(value)
+    return "\n".join(lines)
+
+
+def _collect_shapes(shapes, depth, sink, skip_ids):
+    """Append ``(kind, value)`` records in shape order, descending into groups.
+
+    Flat records, no slide tag: the emitter needs a whole page before it can
+    tell whether a picture is content or furniture.
+    """
+    for shape in shapes or []:
+        if _shape_id(shape) in skip_ids:
+            # The title already became the page heading; repeating it as body
+            # text would put the same words in the chunk twice.
+            continue
+        try:
+            kind = getattr(shape, "shape_type", None)
+        except Exception:
+            kind = None
+        if kind == GROUP_SHAPE:
+            if depth < GROUP_MAX_DEPTH:
+                _collect_shapes(getattr(shape, "shapes", None), depth + 1, sink, skip_ids)
+            else:
+                text = _shape_text(shape)
+                if text:
+                    sink.append(("text", text))
+            continue
+        diagram = _diagram_text(shape)
+        if diagram:
+            sink.append(("diagram", diagram))
+            continue
+        if kind in (PICTURE_SHAPE, LINKED_PICTURE_SHAPE):
+            picture = _shape_picture(shape)
+            if picture is not None:
+                sink.append(("picture", picture))
+            continue
+        rows = _shape_table(shape)
+        if rows:
+            sink.append(("table", rows))
+            continue
+        text = _shape_text(shape)
+        if text:
+            sink.append(("text", text))
+
+
 def extract_pptx(src, out, image_dir=""):
+    """Slides to Markdown, with the two signals the visual index needs.
+
+    ``landscape`` / ``landscapePages``: PowerPoint keeps one slide size for the
+    whole deck (``p:sldSz``), so every page shares one orientation; the page list
+    is returned anyway because it is the shape the PDF extractor uses and the
+    caller can treat both documents alike. ``landscape`` is true when more than
+    60% of the pages are wider than tall, matching the PDF extractor.
+
+    ``sparsePages``: pages that have a real figure (the same K as
+    ``<!-- figures:K -->``: saved pictures plus SmartArt) but fewer than 120
+    characters of body text — 180 when the deck is landscape, because a slide's
+    title, footer and in-figure labels already eat 60-120 characters. "Body
+    text" here is exactly what the Markdown emits between the heading and the
+    notes: shape text, SmartArt labels and table cells, with whitespace and
+    markup removed. Speaker notes, image markers, figure captions and the
+    ``<!-- ... -->`` lines are never counted, which is what makes this more
+    accurate than counting the rendered file.
+    """
     from pptx import Presentation
 
     presentation = Presentation(src)
-    parts = []
-    count = 0
     stem = os.path.basename(out).rsplit(".", 1)[0]
     directory = image_dir_for(image_dir, os.path.join(os.path.dirname(os.path.abspath(out)), "images"))
-    saved = 0
 
-    def slide_images(shapes):
-        """Pictures, including the ones nested in groups."""
-        found = []
-        for shape in shapes:
-            kind = getattr(shape, "shape_type", None)
-            # 13 == MSO_SHAPE_TYPE.PICTURE, 6 == GROUP
-            if kind == 13:
-                image = getattr(shape, "image", None)
-                if image is not None:
-                    found.append(image)
-            elif kind == 6:
-                found.extend(slide_images(getattr(shape, "shapes", [])))
-        return found
+    try:
+        slide_width = float(presentation.slide_width or 0)
+        slide_height = float(presentation.slide_height or 0)
+    except Exception:
+        slide_width = slide_height = 0.0
+    page_landscape = slide_width > 0 and slide_width > slide_height
 
+    slides = []
     for index, slide in enumerate(presentation.slides, start=1):
-        count = index
-        parts.append("<!-- slide:%d -->" % index)
-        parts.append("## 第 %d 页" % index)
-        for shape in slide.shapes:
-            if getattr(shape, "has_text_frame", False):
-                text = (shape.text_frame.text or "").strip()
-                if text:
-                    parts.append(text)
-            if getattr(shape, "has_table", False):
-                rows = []
-                for row in shape.table.rows:
-                    rows.append([cell_text(cell.text) for cell in row.cells])
-                if rows:
-                    parts.append(markdown_table(rows))
-        for image in slide_images(slide.shapes):
-            ext = str(getattr(image, "ext", "png") or "png").lower()
+        title, title_id = _slide_title(slide)
+        items = []
+        _collect_shapes(
+            getattr(slide, "shapes", None),
+            0,
+            items,
+            {title_id} if title_id else set(),
+        )
+        slides.append(
+            {
+                "index": index,
+                "title": title,
+                "items": items,
+                "notes": _slide_notes(slide),
+            }
+        )
+
+    # Page furniture is decided across the whole deck: a logo is only furniture
+    # because it is on (almost) every page, and that fact is not visible while
+    # looking at one slide.
+    pages_per_digest = {}
+    for slide in slides:
+        seen = set()
+        for kind, value in slide["items"]:
+            if kind != "picture" or value["sha1"] in seen:
+                continue
+            seen.add(value["sha1"])
+            pages_per_digest[value["sha1"]] = pages_per_digest.get(value["sha1"], 0) + 1
+    repeated = set()
+    if len(slides) >= 3:
+        for digest, pages in pages_per_digest.items():
+            if pages * 2 >= len(slides):
+                repeated.add(digest)
+
+    parts = []
+    figure_pages = []
+    sparse_pages = []
+    decorative = 0
+    saved = 0
+    notes_pages = 0
+    table_count = 0
+
+    for slide in slides:
+        index = slide["index"]
+        heading = "## 第 %d 页" % index
+        if slide["title"]:
+            heading += "：" + slide["title"]
+        body = []
+        tail = []
+        figures = 0
+        sequence = 0
+        for kind, value in slide["items"]:
+            if kind == "text":
+                body.append(value)
+                continue
+            if kind == "diagram":
+                body.append(value)
+                figures += 1
+                continue
+            if kind == "table":
+                body.append(markdown_table(value))
+                table_count += 1
+                continue
+            size = value["size"]
+            if size is not None and (size[0] < DECORATIVE_PX or size[1] < DECORATIVE_PX):
+                decorative += 1
+                continue
+            if value["sha1"] in repeated:
+                decorative += 1
+                continue
+            sequence += 1
+            name = "%s-s%03d-img%02d.%s" % (stem, index, sequence, value["ext"])
             try:
-                saved += 1
-                parts.append(save_image(image.blob, directory, stem, saved, ext))
+                save_image(value["blob"], directory, stem, sequence, value["ext"], name)
             except Exception:
-                saved -= 1
-        parts.append("")
-    write_text(out, "\n".join(parts))
-    return {"pages": count, "images": saved}
+                sequence -= 1
+                continue
+            saved += 1
+            figures += 1
+            if value["descr"]:
+                tail.append("（图注：%s）" % value["descr"])
+            tail.append("<!-- image:%s -->" % name)
+
+        lines = ["<!-- slide:%d -->" % index, heading]
+        if figures > 0:
+            lines.append("<!-- figures:%d -->" % figures)
+            figure_pages.append(index)
+            thin_limit = THIN_LANDSCAPE_CHARS if page_landscape else THIN_PAGE_CHARS
+            if len(re.sub(r"\s+", "", "".join(body))) < thin_limit:
+                sparse_pages.append(index)
+        lines.extend(body)
+        if slide["notes"]:
+            lines.append("### 备注")
+            lines.append(slide["notes"])
+            notes_pages += 1
+        lines.extend(tail)
+        parts.append("\n".join(lines))
+
+    write_text(out, "\n\n".join(parts) + ("\n" if parts else ""))
+    landscape_pages = [slide["index"] for slide in slides] if page_landscape else []
+    return {
+        "pages": len(slides),
+        "images": saved,
+        # Every slide has a `##` heading, so the chapter tree is the slide list.
+        "headings": len(slides),
+        "tocSource": "pptx",
+        "figureCount": len(figure_pages),
+        "figurePages": figure_pages[:SLIDE_FIGURE_PAGE_LIMIT],
+        "landscape": bool(slides) and len(landscape_pages) > 0.6 * len(slides),
+        "landscapePages": landscape_pages[:SLIDE_FIGURE_PAGE_LIMIT],
+        # Pages where a figure is almost the only content: the text layer will
+        # not describe what the picture says, so the caller should look at it.
+        "sparsePages": sparse_pages[:400],
+        "notes": notes_pages,
+        "tables": table_count,
+        "decorativeSkipped": decorative,
+    }
 
 
 def sheet_rows(worksheet, max_rows=400, max_cols=30):
@@ -1338,20 +1952,75 @@ def extract_xlsx_sheet(src, out, sheet_name):
     return {"sheet": worksheet.title, "rows": shown}
 
 
-def render_pdf_page(src, out, page_number):
+PDF_PAGE_SCALE = 2.2
+PDF_PAGE_AUTO_PX = 1600
+PDF_PAGE_MIN_SCALE = 0.4
+PDF_PAGE_MAX_SCALE = 4.0
+
+
+def render_pdf_page(src, out, spec="1"):
+    """Render one PDF page, as PNG or JPEG, described by ``spec``.
+
+    ``spec`` is ``"<page>"``, ``"<page>:auto"`` or ``"<page>:<scale>"``. The bare
+    page number keeps the historical 2.2x PNG, because callers that only want a
+    page image must not have to know about the new grammar. ``auto`` sizes the
+    render so its longest edge lands at 1600 px: a slide exported to PDF is
+    landscape, and a fixed ratio makes wide pages either huge or unreadable.
+
+    JPEG exists because a page of text photographs well at quality 82 and lands
+    around a tenth of the PNG's size, which matters when dozens of pages are
+    attached to one model call.
+    """
     import fitz
 
+    text = str(spec or "1").strip() or "1"
+    number_text, _, option = text.partition(":")
+    try:
+        number = int(number_text.strip() or "1")
+    except (TypeError, ValueError):
+        number = 1
+    option = option.strip().lower()
+
     document = fitz.open(src)
-    index = max(0, min(document.page_count - 1, int(page_number) - 1))
+    index = max(0, min(document.page_count - 1, number - 1))
     page = document.load_page(index)
-    pixmap = page.get_pixmap(matrix=fitz.Matrix(2.2, 2.2), alpha=False)
+    scale = PDF_PAGE_SCALE
+    if option == "auto":
+        try:
+            rect = page.rect
+            longest = max(float(rect.width), float(rect.height))
+        except Exception:
+            longest = 0.0
+        if longest > 0:
+            # min(1600/w, 1600/h) is 1600 over the longest edge, so the long side
+            # lands exactly on the budget and the short side follows the aspect.
+            scale = PDF_PAGE_AUTO_PX / longest
+            scale = max(PDF_PAGE_MIN_SCALE, min(PDF_PAGE_MAX_SCALE, scale))
+    elif option:
+        try:
+            value = float(option)
+            if value > 0:
+                scale = value
+        except ValueError:
+            scale = PDF_PAGE_SCALE
+    pixmap = page.get_pixmap(matrix=fitz.Matrix(scale, scale), alpha=False)
     parent = os.path.dirname(os.path.abspath(out))
     if parent and not os.path.isdir(parent):
         os.makedirs(parent, exist_ok=True)
-    pixmap.save(out)
+    suffix = os.path.splitext(out)[1].lower()
+    if suffix in (".jpg", ".jpeg"):
+        pixmap.save(out, jpg_quality=82)
+    else:
+        pixmap.save(out)
     pages = document.page_count
     document.close()
-    return {"page": index + 1, "pages": pages}
+    return {
+        "page": index + 1,
+        "pages": pages,
+        "width": pixmap.width,
+        "height": pixmap.height,
+        "scale": round(scale, 3),
+    }
 
 
 def main():
@@ -1370,23 +2039,33 @@ def main():
     extra = sys.argv[4] if len(sys.argv) > 4 else ""
     if not os.path.isfile(src):
         fail("source not found: %s" % src)
-    if kind == "pdf":
-        meta = extract_pdf(src, out)
-    elif kind == "docx":
-        meta = extract_docx(src, out, extra)
-    elif kind == "doc":
-        meta = extract_doc(src, out, extra)
-    elif kind == "pptx":
-        meta = extract_pptx(src, out, extra)
-    elif kind == "xlsx":
-        meta = extract_xlsx(src, out)
-    elif kind == "xlsx-sheet":
-        meta = extract_xlsx_sheet(src, out, extra)
-    elif kind == "pdf-page":
-        meta = render_pdf_page(src, out, extra or "1")
-    else:
-        fail("unknown kind: %s" % kind)
-    sys.stdout.write(json.dumps(meta or {}, ensure_ascii=False))
+    # stdout is the statistics channel, and PyMuPDF writes its "consider
+    # installing pymupdf_layout" hint to stdout with a plain print(). One stray
+    # line and the host parses nothing — the extraction still looks like it
+    # worked, minus every count. So the libraries get a throwaway stream and the
+    # JSON goes to the stream saved before that.
+    channel = sys.stdout
+    sys.stdout = io.StringIO()
+    try:
+        if kind == "pdf":
+            meta = extract_pdf(src, out)
+        elif kind == "docx":
+            meta = extract_docx(src, out, extra)
+        elif kind == "doc":
+            meta = extract_doc(src, out, extra)
+        elif kind == "pptx":
+            meta = extract_pptx(src, out, extra)
+        elif kind == "xlsx":
+            meta = extract_xlsx(src, out)
+        elif kind == "xlsx-sheet":
+            meta = extract_xlsx_sheet(src, out, extra)
+        elif kind == "pdf-page":
+            meta = render_pdf_page(src, out, extra or "1")
+        else:
+            fail("unknown kind: %s" % kind)
+    finally:
+        sys.stdout = channel
+    channel.write(json.dumps(meta or {}, ensure_ascii=False))
 
 
 if __name__ == "__main__":

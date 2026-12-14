@@ -45,27 +45,68 @@ pip install pymupdf python-docx python-pptx openpyxl
 再只用它们汇总成一页导读卡：`kb_overview(doc_id)` 看树 → `kb_overview(doc_id, section_id)`
 读那一章 → `kb_read_source` 翻原文。
 
-## 图怎么处理：只给「哪里有图」的信号，不猜图里有什么
+## 图怎么处理：先给「哪里有图」，再给「这一页大概是什么图」
 
-入库时用多模态模型把每张图转成文字是错的：慢、贵，而且生成的图注一定会漏掉刻度、上下标、
-编号——真要答细节还得看原图。正确做法是让 Agent **知道该去看哪一页**，然后把无损原图直接给它：
+只说「哪里有图」不够：一份汇报 PPT 的关键结论常常只画在图上，正文只有六个字，检索永远够不到它。
+但把图当原文也是错的——模型写出的图注一定会漏刻度、上下标、端子编号，照抄进答案就是事故。
+
+所以这里分两层，边界很硬：
+
+| 层 | 做什么 | 边界 |
+|---|---|---|
+| 信号层（零模型成本） | 标出「这一页有有效图」「这张图导出在哪」，并把整页原图交给 `kb_inspect_raw` | 不进索引、不描述内容 |
+| 视觉识图层（可选，后台跑） | 把含图且正文很少的页整页渲染，交给多模态模型写一段**检索用**的视觉笔记 | 笔记只解决「搜得到、知道该翻哪一页」；引用数值/编号/小字前必须回原页 |
+
+信号层写在这三个标记里（**不进索引**，`chunk.js` 会跳过，只在 `kb_read_source` / `kb_overview` 的返回里透出）：
 
 | 信号 | 写在哪 | 含义 |
 |---|---|---|
-| `<!-- figures:N -->` | `extracted/*.md` 的页标记后面 | 这一页有图/框图（栅格图 ≥1，或贝塞尔曲线 ≥6）。表格不算：表格是直线画的，曲线数恒为 0 |
+| `<!-- figures:N -->` | `extracted/*.md` 的页标记后面 | 这一页有**有效**图/框图。母版 Logo、页眉条、跨半篇文档重复出现的底图和小图标已按「出现频次 + 像素尺寸」过滤，表格也不算 |
 | `<!-- image:<文件名> -->` | Word/PPT 正文原位 | 这里原本嵌着一张图，已导出到 `<kb>/.cache/` |
 | `<!-- scanned-page:N -->` | 整页没有文字层 | 扫描页，文字检索完全覆盖不到 |
 
-这些标记**不进索引**（`chunk.js` 会跳过），只在 `kb_read_source` / `kb_overview` 的返回里透出，
-所以不会污染检索，也不会被当成正文。
-
 拿到信号之后：
 
-- PDF → `kb_inspect_raw(doc_id, page=364)` 渲染该页 PNG，再 `read_image` 看原图
-- Word/PPT → `kb_inspect_raw(doc_id)` 列出 `<kb>/.cache/` 里导出的图片路径，再 `read_image`
+- PDF / PPT / PPTX → `kb_inspect_raw(doc_id, page=364)` 把整页渲染成 PNG，再 `read_image` 看原图。
+  PPT 优先静默导出一份 `<kb>/.cache/<docId>.pdf`（PowerPoint/WPS 的 COM，或 LibreOffice），没有 Office 时退回归档散图
+- Word → `kb_inspect_raw(doc_id)` 列出 `<kb>/.cache/` 里导出的图片路径，再 `read_image`（图旁的文字就是图题）
 - Excel → `kb_inspect_raw(doc_id, sheet=...)` 导出原始表格
 
 代价：578 页的 PDF 多花约 1.7 秒做图检测，零模型调用、零 token。
+
+### 视觉识图层：不绑本地 OCR，纯 LLM
+
+`visionMode` 默认 `sparse`：只处理「有有效图，且去掉标记后的正文少于 `visionSparseThreshold`（默认 120 字；
+横版页面自动放宽到 180 字，因为一页 PPT 光标题、页脚和图内标签就有 60-120 字）」的页。扫描页 0 字，自然包含在内。
+`all` 处理所有含图页（适合图里有结论的汇报稿），`off` 关闭。
+
+两种单元，一套代码（`lib/vision.js`）：
+
+- **按页**（PDF / PPT / PPTX）：从缓存的整页 PDF 渲染成最长边 1600px 的 JPEG，再交给模型。
+- **按图**（DOCX / 已转换的 DOC）：直接读抽取时已经导出的散图，并把 `<!-- image:... -->` 前后各 4 行
+  （通常正好是「图 3-2 某系统的部署拓扑示意图」和上下文）一起送进去——模型对齐术语的准确率明显更高。
+  `.emf/.wmf` 会先尝试用 Pillow 转 PNG，转不了就标注跳过，不会让整份文档抽取失败。
+
+每页/每张图固定输出四段：页面类型、画面结构与结论、图中文字与关键参数、核对提示。落在
+`wiki/<docId>/vision/p001.md`，状态记在 `wiki/<docId>/vision.json`，崩溃或重跑只补没做完的那一页。
+笔记写进 `cards_fts`（`kind=vision`），因此 `kb_search` 能命中它，并明确标：
+
+```
+⚠ 这条是视觉笔记（对图面的文字描述），不是原文：引用数值/编号/小字前，请用 kb_inspect_raw 看原页核对。
+```
+
+生成章节卡时也会把对应页的视觉笔记拼进该页的输入，所以纯图页不再是「第 5–20 页无正文」。
+
+三条降级线（都不会让可检索的文档变成失败）：
+
+- 模型没声明图片输入能力 → **一次调用都不发**，直接把文档标成「识图不可用」并给出改法；
+- 真的拒了图 → 立刻熔断本文档剩余页，进程内记住这个路由不再试；
+- 本机没有 PowerPoint/WPS/LibreOffice → 跳过整页渲染，提示改用散图。
+
+要离线 OCR 的话，只需在视觉阶段加一个 provider，主链路不用改。
+
+**没有做 2×2 拼图合批**：合成 JPEG 需要一个图形库或额外依赖，与本插件「零额外硬依赖」的原则冲突；
+当前省 token 的手段是「只挑少字富图的页」+「单页自适应缩放」。
 
 ## PDF 表格：把被文字层压扁的参数表还原成 Markdown
 
@@ -83,6 +124,7 @@ pip install pymupdf python-docx python-pptx openpyxl
 1. 左侧栏 → **知识库** → 新建库 → 拖文件进去。
 2. 打开会话，输入框左下角点 **📚 知识库** → 勾选要挂载的库。
 3. 直接提问。挂载后模型获得四个工具：`kb_overview` → `kb_search` → `kb_read_source` → `kb_inspect_raw`。
+   PPT 的页码就是幻灯片号，`kb_inspect_raw(doc_id, page=7)` 直接看第 7 页整页图。
 4. 建完库想先验证召回，用管理页的 **「检索测试」** 标签：输入一个你真会问的问题，结果与 Agent 的
    `kb_search` 同源（同样的分档、同文档上限和章节卡检索），不用先开会话。
 5. 摘要粒度、并发、切片大小这些要调，点管理页右上角 **「设置」**（或到插件管理器里打开 dsh-kb-layers 的页面）：表单写回 profile 配置，保存后插件重载一次。
@@ -103,20 +145,26 @@ $DSH_HOME/kb/
     ├── meta.json                库信息 + 文档清单 + 构建状态
     ├── raw/                     原始文件（只读留存）
     ├── extracted/               带 #/## 标题、<!-- page:N --> 与行号的 Markdown
-    ├── wiki/
-    │   ├── INDEX.md             知识地图（确定性生成）
-    │   ├── <docId>.summary.md   导读卡（L0）
-    │   └── <docId>/
-    │       ├── tree.json        章节计划 + 每章状态（断点续传的锚点）
-    │       └── sections/s001.md 每章知识卡（L1）
-    └── index.sqlite             FTS5 全文索引（原文 chunks_fts + 章节卡 cards_fts）
+     ├── wiki/
+     │   ├── INDEX.md             知识地图（确定性生成）
+     │   ├── <docId>.summary.md   导读卡（L0）
+     │   └── <docId>/
+     │       ├── tree.json        章节计划 + 每章状态（断点续传的锚点）
+     │       ├── sections/s001.md 每章知识卡（L1）
+     │       ├── vision.json      识图状态（每页 done/failed + 模型名，断点续传）
+     │       └── vision/p001.md   每页/每张图的视觉笔记（kind=vision 的来源）
+    └── index.sqlite             FTS5 全文索引（原文 chunks_fts + 章节卡/视觉笔记 cards_fts）
 ```
 
 ## 依赖
 
 - **Node ≥ 22.5**（`node:sqlite` + FTS5）。Harness 自带运行时满足。
-- **Python 3** + `pymupdf`（PDF）、`python-docx`、`python-pptx`、`openpyxl`（Office）。
-  纯文本 / Markdown / 代码不需要 Python。
+- **Python 3** + `pymupdf`（PDF/PPT 整页渲染）、`python-docx`、`python-pptx`、`openpyxl`（Office）。
+  `Pillow` 可选：用来过滤小图标、把 `.emf/.wmf` 转 PNG，缺了只降级不报错。纯文本 / Markdown / 代码不需要 Python。
+- **Office 可选**：旧版 `.doc/.ppt` 的转换、PPT 整页导出 PDF 优先用本机 PowerPoint/WPS 的 COM
+  （仅 Windows），其次 LibreOffice（Windows / macOS / Linux 通用），都没有就退回自带解析与散图。
+  绝不主动关掉用户正在编辑的窗口。
+- **视觉识图不需要额外依赖**：走 Harness 自己的 `llm` + `attachments` 服务，没有本地 OCR、没有 API Key。
 - **`@deepseek-ai/schemastery`**（`~3.18.4`）：只用于声明 `Config`，是普通 `dependencies`。
   npm / GitHub 安装时 pnpm 会自动装；只有把本仓库 `link:` 进 profile 做开发时才需要自己先装依赖。
 - 摘要走 Harness 自己的 `llm` 服务，默认跟随当前默认模型，也可以在管理页标题栏固定成某个模型，
@@ -126,8 +174,8 @@ $DSH_HOME/kb/
 
 ## 配置
 
-这 15 个键做成了表单——摘要开关、章节卡长度、输入上限、并发、懒摘要阈值、切片长度与重叠、构建并发、
-上传上限、解析超时、Python 路径、是否注入使用规则。两个入口，同一份表单、同一条写入通道：
+这 21 个键做成了表单——摘要开关、章节卡长度、输入上限、并发、懒摘要阈值、识图模式与识图模型、
+切片长度与重叠、构建并发、上传上限、解析超时、Python 路径、是否注入使用规则。两个入口，同一份表单、同一条写入通道：
 
 - **插件管理器 → `dsh-kb-layers` 的页面**：和「人设卡」等插件同一处（`plugins.bundle.config` 槽位，按包名匹配），
   插件自己的配置页就长在 bundle 页面上。
@@ -157,6 +205,11 @@ $DSH_HOME/kb/
 | `summaryProvider` / `summaryModel` | 摘要模型，默认**留空 = 跟随当前默认模型**。想钉死成固定模型就在这里填 provider 与模型 id（管理页标题栏的「摘要模型」下拉框改的就是这两个键）；钉死后不跟随聊天模型，聊天换到欠费或格式不兼容的 provider 时，后台摘要不会跟着一起挂 |
 | `summaryReasoningEffort` | 摘要模型的思考强度，默认 `''` = **自动取该模型声明的最低档**。整理要点是机械活，跟着服务商的默认高档位会让每张卡多等十几秒，还会把输出预算烧在思考上；填 `default` 表示不指定，填 `low`/`minimal` 等则原样透传 |
 | `summaryLazyThreshold` | 单次上传超过多少篇时**延后摘要**，默认 `50`。解析和索引照跑，文档立刻可检索；摘要等 Agent 首次 `kb_read_source` 精读或面板点「生成摘要」时触发。面板的「补全摘要」会一次排队所有延后/失败/未完成的文档。`0` = 从不延后 |
+| `visionMode` | 识图开关，默认 `sparse`：只处理「有有效图且正文很少」的页；`all` 处理所有含图页；`off` 关闭（只保留信号层）。识图与摘要共用 `summaryLazyThreshold` 的延后规则 |
+| `visionProvider` / `visionModel` | 识图模型，默认留空 = **回落摘要模型，再回落默认模型**。钉死到便宜快的多模态模型（Flash/VL 系列）就在这里填；钉死后不跟随聊天模型，聊天换到纯文本模型也不会把识图带崩 |
+| `visionSparseThreshold` | 少字页阈值（字符），默认 `120`。横版页面自动放宽到 180：一页 PPT 光标题、页脚和图内标签就吃掉 60-120 字，按手册的 40 字标准会漏掉几乎所有真正的架构图 |
+| `visionMaxPages` | 单篇最多识图单元数，默认 `80`。防止有人拖进几百页扫描件把额度一次刷爆 |
+| `visionConcurrency` | 识图并发，默认 `2`（1-4）。图片请求比纯文本更容易被限流 |
 | `defaultMountKbIds` | 新会话默认挂载的库 id 列表，默认 `[]`。会话里点过「全部卸载」会记成显式空列表，不会被默认值重新挂上 |
 | `buildConcurrency` | 同时构建几篇，默认 1 |
 | `chunkSize` / `chunkOverlap` | 切片长度与重叠 |
@@ -177,7 +230,10 @@ $DSH_HOME/kb/
 | 章节卡报 `未覆盖 P…` | 那一章连续两次调用失败；点「重建摘要」只会补这些章，已完成的不重跑 |
 | 扫描版 PDF 抽不出文字 | 没有文本层。文档行会显示「⚠ N 页图片」，用 `kb_inspect_raw` 渲染原图看 |
 | 问「那张框图里 XXX」答不上来 | 图本身没有文字层。先 `kb_search` 找到页码（正文里通常有「如图 X 所示」），对该页 `kb_inspect_raw` 后 `read_image`；`kb_read_source` 会在含图页提示 |
-| Word/PPT 里的截图看不了 | `kb_inspect_raw(doc_id)` 会列出 `.cache/` 里导出的图片路径，再 `read_image` |
+| 文档行显示「识图不可用」 | 当前模型没声明图片输入能力（或直接拒了图）。到设置里把 `visionProvider`/`visionModel` 指到多模态模型；文档其余功能不受影响 |
+| 文档行显示「本机无法整页渲染」 | 没装 PowerPoint/WPS/LibreOffice。装一个，或改用散图（Word 走散图，本来就不需要渲染） |
+| 识图很慢/很贵 | 降 `visionMaxPages`、把 `visionMode` 调回 `sparse`、或把 `visionProvider` 指到便宜的多模态模型。识图与摘要分开计费 |
+| PPT/Word 里的截图看不了 | `kb_inspect_raw(doc_id, page=N)` 看 PPT 整页；Word 用 `kb_inspect_raw(doc_id)` 列出 `.cache/` 里导出的图片路径，再 `read_image` |
 | 旧版 `.doc` 抽出来没有页码 | Word 二进制里没有版面，只有正文流；按行号引用（`kb_read_source` 的 `line_start`）。要页码就在 Word 里另存 `.docx` 重新上传 |
 | 旧版 `.doc` 报「已加密」 | 文件设了打开密码。先在 Word 里取消密码再传，插件不猜密码 |
 | 旧版 `.doc` 的图片没导出 | 没走成转换（只在本机没装 Word/WPS/LibreOffice，或 Word/WPS 正开着时才会这样），退回直读就只报图片数量。关掉 Word/WPS 重新上传即可 |
@@ -188,15 +244,18 @@ $DSH_HOME/kb/
 - 中文检索用重叠二元词，单字母/单数字（`A组`、`B档`、`N-1`、`0类`）也保留；`AND` 命中不到会自动降级成
   `OR` 再按 BM25 排序，最后才用 `LIKE`。降级时 `kb_search` 会标 `match="OR"` 并明确提示，可能带回
   部分不相关片段；精确条款/型号优先看片段里的字面匹配。
-- 多库/多文档合并先按命中层级（AND > OR > 章节卡 > LIKE）分档，再在档内做 RRF；未指定 `doc_id`
+- 多库/多文档合并先按命中层级（AND > OR > 章节卡/视觉笔记 > LIKE）分档，再在档内做 RRF；未指定 `doc_id`
   时每篇文档默认最多占 3 条（`max_per_doc` 可调），避免一本大手册挤掉同库的短文档或补充通知。
 - 章节卡也有独立索引 `cards_fts`：口语化问题（原文术语里没这个说法）可以命中某一章，结果标
   `kind=chapter-card` 并给出 `section_id`。卡片只是指路段，引用前仍要读卡或原文。
 - 章节树来自 PDF 书签（`get_toc`），没有书签才用字号+编号正则重建。书签本身乱序时，
   章节标题的先后可能不按编号走。
-- 图的**内容**不进索引，只有「这一页有图」的标记进。要看原图必须 `kb_inspect_raw`。
-  `figures` 是启发式：栅格图或曲线判为图，表格（直线+填充）不会误报，但一张纯直线绘制的
-  示意图可能漏判。
+- 只开信号层时，图的**内容**不进索引；开了视觉识图（默认开），进索引的是**模型对图的文字描述**
+  （`kind=vision`），不是图本身。这类命中一律带「引用数值前看原页」的提示——视觉笔记可能读错刻度，
+  把它当原文引用就是事故，确认必须回 `kb_inspect_raw`。
+- `figures` 是启发式：栅格图或曲线判为图，表格（直线+填充）不会误报，但一张纯直线绘制的示意图
+  可能只落在 `vectorPages` 里。母版 Logo 与跨页重复底图按「出现频次 ≥50% 页 + 像素 < 64×64」过滤；
+  极端版式（每页一张各不相同的大背景图）仍会被当成有效图，表现为识图页数偏多。
 - 公式抽取（PyMuPDF 的文字层）可能静默丢上下标，看起来通顺却不对；`figures` 标记出现过
   的页，涉及公式细节时务必渲染原图核对。
 - Excel 单表最多抽 400 行 × 30 列，超出会在正文里写 `<!-- truncated: ... -->` 标记，
@@ -210,6 +269,9 @@ $DSH_HOME/kb/
   名下的 RTF / HTML / 改名 `.docx` 直接按内容识别，不绕 Word。
 - 不想让插件调 Office（WPS 弹广告、公司策略锁 COM）就设环境变量 `DSH_KB_NO_OFFICE=1`，
   从此只用自带解析器，正文表格照读，图片只报数量。
+- 旧版 `.ppt` 走同一条三级策略：PowerPoint/WPS 的 COM 另存为 `.pptx` → LibreOffice `--convert-to pptx`
+  → 都不行就明确报「请另存为 .pptx 后重传」。只是把 `.pptx` 改名成 `.ppt` 的文件按文件头识别，不绕 Office。
+  PPT 的页码就是幻灯片号，`<!-- slide:N -->` 与 `<!-- page:N -->` 在所有读取路径里等价。
 - `.doc` 里没有可靠分页（Word 二进制不存版面），引用用行号。想彻底按页引用就另存 `.docx`。
 - 想用章节树必须让抽取带上标题：改版前建的老文档要**重建**一次才有 `#` 标题。
 
@@ -217,7 +279,7 @@ $DSH_HOME/kb/
 ## 开发
 
 ```bash
-npm test                                            # 一次跑下面 8 个离线用例
+npm test                                            # 一次跑下面 9 个离线用例
 ```
 
 这 8 个用例都在系统临时目录（`os.tmpdir()`）里新建知识库，跑完自动删除：**不读 `$DSH_HOME/kb`，
@@ -226,6 +288,7 @@ npm test                                            # 一次跑下面 8 个离�
 
 ```bash
 node test/selftest.mjs                              # 存储 / 切片 / 检索 / 锚点 / 章节单元规划 / 默认挂载
+node test/visiontest.mjs                            # 识图选页规则、熔断降级、断点续传、视觉笔记与章节卡互不覆盖
 node test/tooltest.mjs                              # 四个工具的返回形状（section_id、含图提示、max_per_doc、懒摘要）
 node test/routetest.mjs                             # 面板接口：知识地图、检索测试、删文档清章节树、补全摘要
 node test/pipelinetest.mjs                          # 构建状态机：懒摘要不误标 ready、摘要失败不降级可检索文档

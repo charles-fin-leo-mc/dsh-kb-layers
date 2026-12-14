@@ -1,7 +1,7 @@
 {
   "name": "dsh-kb-layers",
-  "version": "0.1.5",
-  "description": "本地四层知识库插件：原文层 + 锚点文本 + FTS5 检索索引 + 章节知识树，上传即建库，会话级挂载，检索不够就翻原文。",
+  "version": "0.2.0",
+  "description": "本地四层知识库插件：原文层 + 锚点文本 + FTS5 检索索引 + 章节知识树，外加上不绑本地 OCR 的视觉识图层（PPT/扫描页/截图交给多模态模型写检索笔记），上传即建库，会话级挂载，检索不够就翻原文。",
   "type": "module",
   "main": "index.js",
   "exports": {
@@ -24,7 +24,7 @@
     "LICENSE"
   ],
   "scripts": {
-    "test": "node test/selftest.mjs && node test/tooltest.mjs && node test/routetest.mjs && node test/pipelinetest.mjs && node test/panelrender.mjs && node test/doctest.mjs && node test/clientguard.mjs && node test/wikitest.mjs",
+    "test": "node test/selftest.mjs && node test/visiontest.mjs && node test/tooltest.mjs && node test/routetest.mjs && node test/pipelinetest.mjs && node test/panelrender.mjs && node test/doctest.mjs && node test/clientguard.mjs && node test/wikitest.mjs",
     "test:extract": "node test/extracttest.mjs",
     "test:sse": "node test/ssetest.mjs"
   },

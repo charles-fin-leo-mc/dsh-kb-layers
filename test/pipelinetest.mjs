@@ -117,6 +117,85 @@ try {
 
   engine.closeAll()
   await store.deleteKb(kbId)
+
+  // ---- the visual stage: after searchable, deferred with the batch, harmless on failure ----
+  failSummaries = false
+  const kb3 = await store.createKb({ name: '识图阶段' })
+  const kbId3 = kb3.id
+  let visionCalls = 0
+  let visionThrows = false
+  const vision = {
+    enabled: true,
+    mode: 'sparse',
+    maxPages: 10,
+    async index({ onProgress }) {
+      visionCalls += 1
+      if (visionThrows) throw new Error('识图链路断了')
+      onProgress?.(1, 1)
+      return { status: 'done', done: 1, total: 1, model: 'v/model', note: '' }
+    },
+    async readNotes() {
+      return [{ id: 'p001', kind: 'page', sectionId: 'v001', title: 'P1 视觉笔记', page: 1, line: 0, text: '视觉笔记正文' }]
+    },
+  }
+  const pipeline2 = createPipeline({
+    store,
+    engine,
+    wiki,
+    vision,
+    hub: { broadcast() {} },
+    // The visual stage only runs for paged layouts and Word, so these documents
+    // are `.pdf`: the fake parser writes the anchored text the real one would.
+    python: {
+      async run(kind, _source, out) {
+        if (kind === 'pdf') await writeTextAtomic(out, `<!-- page:1 -->\n${TEXT}`)
+        return {}
+      },
+    },
+    config: { summaryEnabled: true },
+    logger: console,
+  })
+  async function addPdfDoc(docId, extra = {}) {
+    await writeTextAtomic(store.rawFile(kbId3, { docId, name: `${docId}.pdf` }), '%PDF-1.4 fake')
+    await store.addDoc(kbId3, {
+      docId,
+      name: `${docId}.pdf`,
+      ext: 'pdf',
+      bytes: 13,
+      storedName: `${docId}__${docId}.pdf`,
+      status: 'queued',
+      addedAt: Date.now(),
+      ...extra,
+    })
+  }
+  const withVision = 'doc-ccdd112233'
+  await addPdfDoc(withVision, { summaryPending: true, visionPending: true })
+  pipeline2.enqueue(kbId3, withVision, { reason: 'upload' })
+  await pipeline2.idle()
+  const deferredVision = (await store.getDoc(kbId3, withVision)).doc
+  check('a deferred batch defers the vision stage too', visionCalls === 0, `${visionCalls} calls`)
+  check('the vision defer flag survives indexing', deferredVision.visionPending === true)
+  pipeline2.enqueue(kbId3, withVision, { reason: 'summary' })
+  await pipeline2.idle()
+  const afterVision = (await store.getDoc(kbId3, withVision)).doc
+  check('the deferred vision stage runs on the summary job', visionCalls === 1, `${visionCalls} calls`)
+  check('the vision result lands on the document', afterVision.visionStatus === 'done' && afterVision.visionPages === 1, JSON.stringify([afterVision.visionStatus, afterVision.visionPages]))
+  check('the vision defer flag is cleared', afterVision.visionPending !== true)
+  check('a document with vision work still reaches ready', afterVision.status === 'ready', afterVision.status)
+
+  // A broken vision route must not take a usable document down with it: the
+  // text index is the thing retrieval depends on.
+  const brokenVisionDoc = 'doc-ddee445566'
+  await addPdfDoc(brokenVisionDoc)
+  visionThrows = true
+  pipeline2.enqueue(kbId3, brokenVisionDoc, { reason: 'upload' })
+  await pipeline2.idle()
+  const afterBroken = (await store.getDoc(kbId3, brokenVisionDoc)).doc
+  check('a failed vision stage does not fail the document', afterBroken.status === 'ready', afterBroken.status)
+  check('the vision failure is recorded as a note', String(afterBroken.visionNote).includes('识图链路断了'), afterBroken.visionNote)
+
+  engine.closeAll()
+  await store.deleteKb(kbId3)
 } catch (error) {
   failures += 1
   console.error('UNCAUGHT', error)
