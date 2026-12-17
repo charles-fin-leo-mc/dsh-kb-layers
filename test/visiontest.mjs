@@ -51,8 +51,11 @@ function fakeLlm(options = {}) {
   return {
     calls,
     async resolveModelInfo() {
-      if (options.modalities === undefined) return { inputModalities: ['text', 'image'] }
-      return { inputModalities: options.modalities }
+      return {
+        inputModalities: options.modalities ?? ['text', 'image'],
+        defaultMaxTokens: options.defaultMaxTokens ?? 8192,
+        reasoning: { efforts: options.efforts ?? ['low', 'minimal', 'high'] },
+      }
     },
     stream(request) {
       calls.push(request)
@@ -64,6 +67,33 @@ function fakeLlm(options = {}) {
         }
         yield { type: 'text-delta', index: 0, text: '视觉笔记：双活链路，网关 LB-01/LB-02，红框标出主入口。' }
         yield { type: 'finish', reason: { kind: 'stop' } }
+      })()
+    },
+  }
+}
+
+/** Scripted model: each entry is one call; the last entry repeats forever. */
+function scriptedLlm(steps, options = {}) {
+  const calls = []
+  return {
+    calls,
+    async resolveModelInfo() {
+      return {
+        inputModalities: options.modalities ?? ['text', 'image'],
+        defaultMaxTokens: options.defaultMaxTokens ?? 8192,
+        reasoning: { efforts: options.efforts ?? ['low', 'minimal', 'high'] },
+      }
+    },
+    stream(request) {
+      calls.push(request)
+      const step = steps[Math.min(calls.length - 1, steps.length - 1)] ?? { text: '视觉笔记：完整内容。' }
+      return (async function* generate() {
+        if (step.error !== undefined) {
+          yield { type: 'finish', reason: { kind: 'error', failure: { message: step.error, code: 'scripted' } } }
+          return
+        }
+        if (step.text) yield { type: 'text-delta', index: 0, text: step.text }
+        yield { type: 'finish', reason: { kind: step.finish ?? 'stop' } }
       })()
     },
   }
@@ -223,11 +253,60 @@ try {
     JSON.stringify(request?.messages?.[0]?.content?.map((block) => block.type)),
   )
   check('the attachment was saved as jpeg', first.attachments.saved[0]?.mediaType === 'image/jpeg', first.attachments.saved[0]?.mediaType)
+  check(
+    'the first vision call picks the cheapest declared effort',
+    request?.reasoningEffort === 'minimal',
+    String(request?.reasoningEffort),
+  )
+  check('the first vision call starts at the 4096-token note budget', request?.maxTokens === 4096, String(request?.maxTokens))
+  check(
+    'vision.json records a clean finish and the budget that produced it',
+    state.pages?.['p002']?.complete === true && state.pages.p002.finish === 'stop' && state.pages.p002.budget === 4096,
+    JSON.stringify(state.pages?.['p002']),
+  )
 
   // ---- resume: a second run must not pay again ----
   const second = makeVision()
   const resumed = await second.vision.index({ kbId, doc, markdown: pdfMarkdown })
   check('a rerun resumes instead of re-calling', second.llm.calls.length === 0 && resumed.done === 1, `${second.llm.calls.length} calls`)
+
+  // ---- a legacy done entry without complete/finish is regenerated once ----
+  const statePath = join(store.docWikiDir(kbId, docId), 'vision.json')
+  const legacy = JSON.parse(await readFile(statePath, 'utf8'))
+  delete legacy.pages.p002.complete
+  delete legacy.pages.p002.finish
+  delete legacy.pages.p002.budget
+  await writeFile(statePath, `${JSON.stringify(legacy, null, 2)}\n`, 'utf8')
+  const legacyRun = makeVision()
+  const legacyResult = await legacyRun.vision.index({ kbId, doc, markdown: pdfMarkdown })
+  check(
+    'a legacy done note without a clean-finish marker is re-done',
+    legacyRun.llm.calls.length === 1 && legacyResult.done === 1,
+    `${legacyRun.llm.calls.length} calls`,
+  )
+  const regenerated = JSON.parse(await readFile(statePath, 'utf8'))
+  check(
+    'the regenerated note is marked complete again',
+    regenerated.pages?.p002?.complete === true && regenerated.pages.p002.finish === 'stop',
+    JSON.stringify(regenerated.pages?.['p002']),
+  )
+
+  // ---- explicit budget and effort overrides reach the request ----
+  const overrideRun = makeVision({ config: { visionMaxTokens: 2300, visionReasoningEffort: 'low' } })
+  const overrideResult = await overrideRun.vision.index({ kbId, doc, markdown: pdfMarkdown, force: true })
+  check(
+    'an explicit visionMaxTokens is the starting budget',
+    overrideRun.llm.calls[0]?.maxTokens === 2300 && overrideResult.done === 1,
+    String(overrideRun.llm.calls[0]?.maxTokens),
+  )
+  check('an explicit visionReasoningEffort is passed through', overrideRun.llm.calls[0]?.reasoningEffort === 'low', String(overrideRun.llm.calls[0]?.reasoningEffort))
+  const noEffort = makeVision({ config: { visionReasoningEffort: 'default' } })
+  await noEffort.vision.index({ kbId, doc, markdown: pdfMarkdown, force: true })
+  check(
+    'visionReasoningEffort=default leaves the effort unset',
+    noEffort.llm.calls[0] !== undefined && !('reasoningEffort' in noEffort.llm.calls[0]),
+    JSON.stringify(noEffort.llm.calls[0]?.reasoningEffort),
+  )
 
   // ---- the notes are searchable as their own kind ----
   const engine = createEngine()
@@ -262,6 +341,7 @@ try {
   const refused = await refusing.vision.index({ kbId, doc: { ...doc, docId: 'doc-8888888888' }, markdown: pdfMarkdown })
   check('a refused image becomes an unsupported status, not a crash', refused.status === 'unsupported', JSON.stringify(refused))
   check('the refusal is recorded once, with a reason', String(refused.note).includes('不接受图片'), refused.note)
+  check('a capability refusal is not retried as a transient failure', refusing.llm.calls.length === 1, `${refusing.llm.calls.length} calls`)
 
   // ---- a Word picture unit ----
   const docId2 = 'doc-aabbccdd11'
@@ -285,6 +365,100 @@ try {
   check('the caption travels into the prompt', String(word.llm.calls[0]?.messages?.[0]?.content?.[0]?.text ?? '').includes('图 3-2'))
   const wordNotes = await word.vision.readNotes(kbId, docId2)
   check('the Word note is indexed under an i-prefixed id', wordNotes.length === 1 && wordNotes[0].sectionId === 'i01', JSON.stringify(wordNotes))
+
+  // ---- reasoning-budget failures: retry on truncation, never save half a note ----
+  async function addPdfDoc(kid, name) {
+    await writeTextAtomic(store.rawFile(kbId, { docId: kid, name }), '%PDF-1.4 fake')
+    await store.addDoc(kbId, {
+      docId: kid,
+      name,
+      ext: 'pdf',
+      bytes: 13,
+      storedName: `${kid}__${name}`,
+      pages: 3,
+      lines: 20,
+      status: 'searchable',
+      addedAt: Date.now(),
+      figurePages: [2],
+      scannedList: [],
+    })
+    return (await store.getDoc(kbId, kid)).doc
+  }
+
+  const retryDocId = 'doc-1111222233'
+  const retryDoc = await addPdfDoc(retryDocId, '重试.pdf')
+  const truncating = makeVision({
+    llm: scriptedLlm([
+      { text: '', finish: 'max-tokens' },
+      { text: '视觉笔记：完整内容。', finish: 'stop' },
+    ]),
+  })
+  const retryResult = await truncating.vision.index({ kbId, doc: retryDoc, markdown: pdfMarkdown })
+  check(
+    'an empty max-tokens reply is retried with a doubled budget',
+    truncating.llm.calls.length === 2 &&
+      truncating.llm.calls[0].maxTokens === 4096 &&
+      truncating.llm.calls[1].maxTokens === 8192,
+    JSON.stringify(truncating.llm.calls.map((call) => call.maxTokens)),
+  )
+  check('the escalated retry completes the unit', retryResult.status === 'done' && retryResult.done === 1, JSON.stringify(retryResult))
+  const retryState = JSON.parse(await readFile(join(store.docWikiDir(kbId, retryDocId), 'vision.json'), 'utf8'))
+  check(
+    'the successful retry records its final budget and clean finish',
+    retryState.pages?.p002?.status === 'done' &&
+      retryState.pages.p002.complete === true &&
+      retryState.pages.p002.budget === 8192 &&
+      retryState.pages.p002.finish === 'stop',
+    JSON.stringify(retryState.pages?.p002),
+  )
+  check('the escalated retry kept the same reasoning effort', truncating.llm.calls[1].reasoningEffort === 'minimal', String(truncating.llm.calls[1].reasoningEffort))
+
+  const truncatedDocId = 'doc-2222333344'
+  const truncatedDoc = await addPdfDoc(truncatedDocId, '截断.pdf')
+  const persistent = makeVision({
+    llm: scriptedLlm([{ text: '1. 页面类型：混合，上部是标题和蓝', finish: 'max-tokens' }]),
+  })
+  const truncatedResult = await persistent.vision.index({ kbId, doc: truncatedDoc, markdown: pdfMarkdown })
+  check(
+    'partial text that still ends at max-tokens never counts as done',
+    truncatedResult.status === 'failed' && truncatedResult.done === 0 && truncatedResult.note.includes('截断'),
+    JSON.stringify(truncatedResult),
+  )
+  check(
+    'persistent truncation stops at the declared model cap',
+    persistent.llm.calls.map((call) => call.maxTokens).join(',') === '4096,8192',
+    persistent.llm.calls.map((call) => call.maxTokens).join(','),
+  )
+  const truncatedState = JSON.parse(await readFile(join(store.docWikiDir(kbId, truncatedDocId), 'vision.json'), 'utf8'))
+  check(
+    'the truncated unit is recorded as failed with its reason',
+    truncatedState.pages?.p002?.status === 'failed' && String(truncatedState.pages.p002.note).includes('visionMaxTokens'),
+    JSON.stringify(truncatedState.pages?.p002),
+  )
+  check(
+    'no half-sentence note is written to disk',
+    (await readFile(join(store.docWikiDir(kbId, truncatedDocId), 'vision', 'p002.md'), 'utf8').catch(() => '')) === '',
+  )
+  const truncatedNotes = await persistent.vision.readNotes(kbId, truncatedDocId)
+  check('a truncated note never enters the visual index', truncatedNotes.length === 0, JSON.stringify(truncatedNotes))
+
+  const resetDocId = 'doc-3333444455'
+  const resetDoc = await addPdfDoc(resetDocId, '断线.pdf')
+  const resetting = makeVision({
+    llm: scriptedLlm([
+      { error: 'Connection error.: read ECONNRESET' },
+      { text: '视觉笔记：断线重试后完整。', finish: 'stop' },
+    ]),
+  })
+  const resetResult = await resetting.vision.index({ kbId, doc: resetDoc, markdown: pdfMarkdown })
+  check(
+    'a transient connection reset is retried without spending a larger budget',
+    resetting.llm.calls.length === 2 &&
+      resetting.llm.calls[0].maxTokens === 4096 &&
+      resetting.llm.calls[1].maxTokens === 4096,
+    JSON.stringify(resetting.llm.calls.map((call) => call.maxTokens)),
+  )
+  check('the unit succeeds after the transient reset', resetResult.status === 'done' && resetResult.done === 1, JSON.stringify(resetResult))
 
   engine.closeAll()
   await store.deleteKb(kbId)

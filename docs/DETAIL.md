@@ -97,6 +97,11 @@ Agent 第一次 `kb_read_source` 精读某篇时才在后台补那篇，避免�
 Word 走「按图」而不是「按页」：直接读抽取时导出的散图，并把 `<!-- image:... -->` 前后各 4 行（通常就是图题）
 一起送进模型，既不额外依赖 Office，也不丢章节与行号锚点。
 
+识图调用与章节卡共用 `lib/model-budget.js` 的思考档策略：默认取模型声明的最低档，初始输出预算 4096 token，
+遇到 `finish=max-tokens`（空正文或有半截正文都算）就把预算翻倍重试到模型声明的输出上限，仍截断则记失败并
+写明 `visionMaxTokens` 可调，不把半句笔记写成 `done`；`ECONNRESET` 等网络瞬断在同一预算下最多重试两次。
+`vision.json` 的 `done` 条目记录 `complete/finish/budget`，旧版没有 `complete` 的笔记首次重建时会被重做一次。
+
 失败一律不降级文档：模型没声明图片输入 → 一次调用都不发；真的拒图 → 熔断本文档剩余页；
 本机不能渲染整页 → 跳过并提示看散图。文档照常停在 `searchable`/`ready`。
 

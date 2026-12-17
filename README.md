@@ -32,6 +32,12 @@ pip install pillow   # 可选：过滤母版小图标、把 .emf/.wmf 转 PNG；
 **从 0.1.x 升上来**：代码热更后刷新一次浏览器页面即可。已有的 PPT 文档要**重建一次**才有
 `figurePages`（视觉识图的选页依据）；不重建不影响检索，只是那些文档不会被识图。
 
+**从 0.2.1 及更早升上来**：视觉识图层原先固定 1200 token、不降思考档，推理模型会把预算烧在思考上，
+留下空正文或半句笔记。现在识图默认取模型最低思考档，预算从 4096 起、被截断（`finish=max-tokens`，
+不管有没有半截正文）就翻倍重试到模型上限，仍截断则记失败而不再写 `done`。旧版 `vision.json` 的
+`done` 没有记录 `finish`/`complete`，无法判断是否曾被截断，所以升级后第一次「重建摘要」会把旧的
+识图单元重做一次；之后正常续跑只补失败页。
+
 ## 截图
 
 ![管理页：左侧知识库列表，右侧文档表与各文档的处理状态](assets/panel.png)
@@ -93,6 +99,13 @@ pip install pillow   # 可选：过滤母版小图标、把 .emf/.wmf 转 PNG；
 
 每页/每张图固定输出四段：页面类型、画面结构与结论、图中文字与关键参数、核对提示。落在
 `wiki/<docId>/vision/p001.md`，状态记在 `wiki/<docId>/vision.json`，崩溃或重跑只补没做完的那一页。
+每条 `done` 都记 `complete/finish/budget`：只有正常结束（非 `max-tokens`）且有正文的调用才算完成。
+
+笔记正文只有 150–350 字，但推理模型的**思考与正文共用同一份输出预算**。识图调用与章节卡采用同一套策略：
+`visionReasoningEffort` 留空时自动取模型声明的最低思考档；初始输出预算 4096 token（`visionMaxTokens=0`
+自动，模型声明更小则从声明值起）。只要 `finish=max-tokens`（空正文或半句正文都算）就把预算翻倍重试，
+直到模型声明的输出上限（自动最多 32768；手工把 `visionMaxTokens` 设得更大则最高 65536）；到顶仍截断或
+空正文就记为失败并写明原因，半句笔记不落盘、不进索引。网络瞬断（`ECONNRESET` 等）在同一预算下最多重试两次。
 笔记写进 `cards_fts`（`kind=vision`），因此 `kb_search` 能命中它，并明确标：
 
 ```
@@ -155,7 +168,7 @@ $DSH_HOME/kb/
      │   └── <docId>/
      │       ├── tree.json        章节计划 + 每章状态（断点续传的锚点）
      │       ├── sections/s001.md 每章知识卡（L1）
-     │       ├── vision.json      识图状态（每页 done/failed + 模型名，断点续传）
+     │       ├── vision.json      识图状态（每页 done/failed + complete/finish/budget + 模型名，断点续传）
      │       └── vision/p001.md   每页/每张图的视觉笔记（kind=vision 的来源）
     └── index.sqlite             FTS5 全文索引（原文 chunks_fts + 章节卡/视觉笔记 cards_fts）
 ```
@@ -178,7 +191,8 @@ $DSH_HOME/kb/
 
 ## 配置
 
-这 21 个键做成了表单——摘要开关、章节卡长度、输入上限、并发、懒摘要阈值、识图模式与识图模型、
+这 23 个键做成了表单——摘要开关、章节卡长度、输入上限、并发、懒摘要阈值、识图模式与识图模型、
+识图输出上限与识图思考强度、
 切片长度与重叠、构建并发、上传上限、解析超时、Python 路径、是否注入使用规则。两个入口，同一份表单、同一条写入通道：
 
 - **插件管理器 → `dsh-kb-layers` 的页面**：和「人设卡」等插件同一处（`plugins.bundle.config` 槽位，按包名匹配），
@@ -213,6 +227,8 @@ $DSH_HOME/kb/
 | `visionProvider` / `visionModel` | 识图模型，默认留空 = **回落摘要模型，再回落默认模型**。钉死到便宜快的多模态模型（Flash/VL 系列）就在这里填；钉死后不跟随聊天模型，聊天换到纯文本模型也不会把识图带崩 |
 | `visionSparseThreshold` | 少字页阈值（字符），默认 `120`。横版页面自动放宽到 180：一页 PPT 光标题、页脚和图内标签就吃掉 60-120 字，按手册的 40 字标准会漏掉几乎所有真正的架构图 |
 | `visionMaxPages` | 单篇最多识图单元数，默认 `80`。防止有人拖进几百页扫描件把额度一次刷爆 |
+| `visionMaxTokens` | 识图笔记的初始输出 token 上限。默认 `0` = 自动：从 4096 起，被截断时翻倍重试到模型声明的输出上限（自动最多 32768）；手工设值则从该值起，最高 65536。可见正文只有 150–350 字，但推理模型的思考也占这份预算 |
+| `visionReasoningEffort` | 识图模型的思考强度，默认 `''` = **自动取该模型声明的最低档**；填 `default` 表示不指定，填 `low`/`minimal` 等则原样透传。读图写检索笔记不需要深度推理，跟着服务商默认高档位会把输出预算烧在思考上 |
 | `visionConcurrency` | 识图并发，默认 `2`（1-4）。图片请求比纯文本更容易被限流 |
 | `defaultMountKbIds` | 新会话默认挂载的库 id 列表，默认 `[]`。会话里点过「全部卸载」会记成显式空列表，不会被默认值重新挂上 |
 | `buildConcurrency` | 同时构建几篇，默认 1 |
@@ -235,6 +251,8 @@ $DSH_HOME/kb/
 | 扫描版 PDF 抽不出文字 | 没有文本层。文档行会显示「⚠ N 页图片」，用 `kb_inspect_raw` 渲染原图看 |
 | 问「那张框图里 XXX」答不上来 | 图本身没有文字层。先 `kb_search` 找到页码（正文里通常有「如图 X 所示」），对该页 `kb_inspect_raw` 后 `read_image`；`kb_read_source` 会在含图页提示 |
 | 文档行显示「识图不可用」 | 当前模型没声明图片输入能力（或直接拒了图）。到设置里把 `visionProvider`/`visionModel` 指到多模态模型；文档其余功能不受影响 |
+| 识图失败提示 `finish=max-tokens` / `模型输出被截断` | 模型把输出预算花在思考上了。新版默认最低思考档并从 4096 起翻倍重试；仍出现就把 `visionMaxTokens` 调到 8192 以上，确认 `visionReasoningEffort` 留空或设 `low`/`minimal`，或换一个非深度思考的多模态模型 |
+| 升级后第一次「重建摘要」把已识图的页又跑了一遍 | 旧版 `vision.json` 的 `done` 没有记录调用是否干净结束，可能藏着被截断的半句笔记；新版把缺少 `complete` 的旧笔记当作未完成重做一次。之后只补失败页，已完整的不会重跑 |
 | 文档行显示「本机无法整页渲染」 | 没装 PowerPoint/WPS/LibreOffice。装一个，或改用散图（Word 走散图，本来就不需要渲染） |
 | 识图很慢/很贵 | 降 `visionMaxPages`、把 `visionMode` 调回 `sparse`、或把 `visionProvider` 指到便宜的多模态模型。识图与摘要分开计费 |
 | PPT/Word 里的截图看不了 | `kb_inspect_raw(doc_id, page=N)` 看 PPT 整页；Word 用 `kb_inspect_raw(doc_id)` 列出 `.cache/` 里导出的图片路径，再 `read_image` |
@@ -286,13 +304,13 @@ $DSH_HOME/kb/
 npm test                                            # 一次跑下面 9 个离线用例
 ```
 
-这 8 个用例都在系统临时目录（`os.tmpdir()`）里新建知识库，跑完自动删除：**不读 `$DSH_HOME/kb`，
+这 9 个用例都在系统临时目录（`os.tmpdir()`）里新建知识库，跑完自动删除：**不读 `$DSH_HOME/kb`，
 不依赖任何真实文档**，夹具是仓库里写死的合成样本（《运维手册》《参数规范》这类软件/运维语境的小文档，
 字面量就在 `test/*.mjs` 里）。所以任何人在任何机器上跑，结果只取决于代码。
 
 ```bash
 node test/selftest.mjs                              # 存储 / 切片 / 检索 / 锚点 / 章节单元规划 / 默认挂载
-node test/visiontest.mjs                            # 识图选页规则、熔断降级、断点续传、视觉笔记与章节卡互不覆盖
+node test/visiontest.mjs                            # 识图选页规则、思考预算翻倍重试、截断判定、旧 done 重做、熔断降级、断点续传、视觉笔记与章节卡互不覆盖
 node test/tooltest.mjs                              # 四个工具的返回形状（section_id、含图提示、max_per_doc、懒摘要）
 node test/routetest.mjs                             # 面板接口：知识地图、检索测试、删文档清章节树、补全摘要
 node test/pipelinetest.mjs                          # 构建状态机：懒摘要不误标 ready、摘要失败不降级可检索文档

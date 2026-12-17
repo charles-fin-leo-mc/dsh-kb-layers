@@ -30,6 +30,8 @@
   按页（PDF/PPT 整页渲染）或按图（Word 散图 + 前后 4 行图题）交给多模态模型写四段式检索笔记，
   落 `wiki/<docId>/vision/pNNN.md` + `vision.json` 断点续传，以 `kind=vision` 进 `cards_fts` 并拼进章节卡输入。
   `kb_search` 命中时标 `kind=vision page=N` 并强制提示回原页核对；模型不支持图片输入时一次调用都不发。
+  识图与摘要共用思考预算策略：默认最低思考档、初始 4096 token、`finish=max-tokens` 时翻倍重试到模型上限，
+  到顶仍截断则记失败而不落 `done`。
 - **PPT 支持补齐**：GROUP 组合框/表格、演讲者备注、SmartArt 节点文本、图片 Alt、按页标题；
   旧版 `.ppt` 走 COM → LibreOffice 转换；整页渲染缓存 `<kb>/.cache/<docId>.pdf` 供 `kb_inspect_raw(page=N)` 复用。
 - **坐标统一**：`<!-- slide:N -->` 与 `<!-- page:N -->` 在切片、章节树、按页精读、含图提示、`kb_inspect_raw` 里等价。

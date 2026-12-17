@@ -60,6 +60,14 @@ export const Config = z.object({
     .description('少字页阈值（字符）：正文少于它的含图页才识图；横版 PPT 页自动放宽到 180'),
   visionMaxPages: z.number().default(80).description('单篇最多识图单元数，防止几百页扫描件意外刷爆额度'),
   visionConcurrency: z.number().default(2).description('识图并发数（1-4）'),
+  visionMaxTokens: z
+    .number()
+    .default(0)
+    .description('识图笔记初始输出 token 上限；默认 0 = 自动（从 4096 起，被截断时翻倍重试到模型上限，最高 32768）'),
+  visionReasoningEffort: z
+    .string()
+    .default('')
+    .description('识图模型的思考强度；留空=自动取该模型声明的最低档；填 default=不指定；也可填具体档位名'),
   defaultMountKbIds: z.array(z.string()).default([]).description('新会话默认挂载的知识库 id 列表；留空则不自动挂载'),
   buildConcurrency: z.number().default(1).description('同时构建的文档数（1-4）'),
   chunkSize: z.number().default(900).description('切片目标长度（字符）'),

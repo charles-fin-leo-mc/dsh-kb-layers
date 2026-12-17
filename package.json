@@ -1,6 +1,6 @@
 {
   "name": "dsh-kb-layers",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "本地四层知识库插件：原文层 + 锚点文本 + FTS5 检索索引 + 章节知识树，外加上不绑本地 OCR 的视觉识图层（PPT/扫描页/截图交给多模态模型写检索笔记），上传即建库，会话级挂载，检索不够就翻原文。",
   "type": "module",
   "main": "index.js",
